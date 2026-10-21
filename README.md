@@ -578,8 +578,9 @@ prepares the next cut.
 
 - `Ctrl+C` copies the combined slice area.
 - `Ctrl+X` cuts the combined slice area out.
-- `Ctrl+R` crops the project to the combined slice bounds (content outside the
-  crop stays in the document).
+- `Ctrl+R` crops the project to the combined slice bounds, limited to the current
+  canvas (a slice drawn past the edge never enlarges the canvas; content outside
+  the crop stays in the document).
 - `Delete` cuts the combined slice area out of the selected object.
 - `Space` shows/hides the slice markers (hidden markers are inactive). A click
   while they are hidden resets the active slice instead of restoring them.
@@ -649,8 +650,9 @@ prepares the next cut.
   columns, margin, gutter and opacity, plus center-line and visibility toggles.
   Guides are visual-only and never exported.
 - `+` / `-` (main keyboard and numpad) step through a zoom ladder that always
-  includes 100%, centering the point under the pointer in the viewport.
-- `Ctrl+0` resets to 100%; `Ctrl+wheel` centers the point under the cursor.
+  includes 100% and keeps the viewport center fixed, so repeated steps stay
+  centered instead of drifting toward the pointer.
+- `Ctrl+0` resets to 100% (centered); `Ctrl+wheel` zooms around the cursor.
 - Canvases auto-fit on open.
 - When the whole canvas fits, scrolling is disabled; otherwise it spans the
   canvas.

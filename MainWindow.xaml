@@ -3885,18 +3885,12 @@
           </ContextMenu>
         </Canvas.ContextMenu>
 
+        <!-- Canvas paper only: no border or drop shadow, so the edge stays crisp
+             at every zoom and never reads as a frame around the artwork. -->
         <Rectangle x:Name="Artboard"
                    Canvas.Left="{Binding ArtboardX}" Canvas.Top="{Binding ArtboardY}"
                    Width="{Binding ArtboardWidth}" Height="{Binding ArtboardHeight}"
-                   Fill="White" Stroke="#8FA3B5" StrokeThickness="1">
-          <!-- Cached once: the blurred shadow must NOT re-render every drag frame. -->
-          <Rectangle.CacheMode>
-            <BitmapCache/>
-          </Rectangle.CacheMode>
-          <Rectangle.Effect>
-            <DropShadowEffect Color="Black" Opacity="0.5" BlurRadius="22" ShadowDepth="5"/>
-          </Rectangle.Effect>
-        </Rectangle>
+                   Fill="White"/>
 
         <ItemsControl x:Name="ElementHost" ItemsSource="{Binding Elements}"
                       Width="{Binding PasteboardWidth}" Height="{Binding PasteboardHeight}"

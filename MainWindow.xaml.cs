@@ -3613,15 +3613,8 @@ public partial class MainWindow : Window
 
     private void SetZoom(double z)
     {
-        var view = Mouse.GetPosition(Viewport);
-        if (view.X >= 0 && view.Y >= 0 &&
-            view.X <= Viewport.ViewportWidth && view.Y <= Viewport.ViewportHeight)
-        {
-            var center = new Point(Viewport.ViewportWidth / 2, Viewport.ViewportHeight / 2);
-            ApplyZoom(z, ViewportToModel(view), center);
-            return;
-        }
-
+        // Keyboard and zoom buttons always keep the viewport center fixed;
+        // only Ctrl+wheel zooms around the pointer.
         ApplyZoom(z, ViewportCenterModel(),
             new Point(Viewport.ViewportWidth / 2, Viewport.ViewportHeight / 2));
     }
@@ -3725,8 +3718,8 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// Fit 100% of the canvas (artboard) into the viewport and center it.
-    /// The resulting zoom can be anything (25%, 63%, …); zooming in/out
-    /// afterwards pivots around the pointer when it is over the viewport.
+    /// The resulting zoom can be anything (25%, 63%, …); keyboard/button
+    /// zooming afterwards keeps the viewport center fixed (Ctrl+wheel uses the pointer).
     /// </summary>
     private void ZoomToFit()
     {
@@ -6048,10 +6041,18 @@ public partial class MainWindow : Window
             : null;
         if (slice is { IsEmpty: false })
         {
+            // A slice may start outside the canvas: only the on-canvas part is
+            // real content, so cropping never grows the artboard into the pasteboard.
+            var crop = Rect.Intersect(slice.Rect, _doc.ArtboardRect);
+            if (crop.IsEmpty || crop.Width < 1 || crop.Height < 1)
+            {
+                StatusText.Text = "The slice is outside the canvas — nothing to crop.";
+                return;
+            }
             PushUndo();
-            _doc.SetArtboardRect(slice.Rect);
+            _doc.SetArtboardRect(crop);
             ZoomToFit();
-            StatusText.Text = $"Project cropped to the combined slice selection ({slice.Rect.Width:F0}×{slice.Rect.Height:F0} px). Content outside the selection stays in the document.";
+            StatusText.Text = $"Project cropped to the combined slice selection ({crop.Width:F0}×{crop.Height:F0} px). Content outside the selection stays in the document.";
             return;
         }
 
