@@ -1,0 +1,344 @@
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace YorteImpact.Services.Stitch;
+
+/// <summary>Error raised by the Stitch service.</summary>
+public sealed class StitchException : Exception
+{
+    public StitchException(string message) : base(message) { }
+    public StitchException(string message, Exception inner) : base(message, inner) { }
+}
+
+/// <summary>
+/// Minimal MCP (Model Context Protocol) client over streamable HTTP, used to
+/// call the Stitch tools server. Only the parts YorteImpact needs are here:
+/// the initialize handshake, tool calls and the JSON/SSE response envelope.
+/// </summary>
+public sealed class StitchClient
+{
+    private const string ProtocolVersion = "2025-06-18";
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(300) };
+
+    private readonly string _apiKey;
+    private readonly string _endpoint;
+    private bool _initialized;
+    private string _protocolVersion = ProtocolVersion;
+    private string? _sessionId;
+    private int _nextId = 1;
+
+    public StitchClient(string apiKey, string baseUrl)
+    {
+        _apiKey = apiKey ?? "";
+        string root = (baseUrl ?? "").Trim().TrimEnd('/');
+        if (root.Length == 0) root = "https://stitch.googleapis.com";
+        _endpoint = root.EndsWith("/mcp", StringComparison.OrdinalIgnoreCase) ? root : root + "/mcp";
+    }
+
+    /// <summary>Call one MCP tool and return its payload (structured JSON when available).</summary>
+    public async Task<JsonNode?> CallToolAsync(string tool, JsonObject arguments, CancellationToken ct)
+    {
+        await EnsureInitializedAsync(ct);
+
+        var message = new JsonObject
+        {
+            ["jsonrpc"] = "2.0",
+            ["id"] = _nextId++,
+            ["method"] = "tools/call",
+            ["params"] = new JsonObject
+            {
+                ["name"] = tool,
+                ["arguments"] = arguments,
+            },
+        };
+
+        JsonNode? response = await SendAsync(message, ct);
+        if (response == null) throw new StitchException("Stitch returned no answer.");
+
+        if (response["error"] is JsonObject error)
+        {
+            string message2 = Text(error, "message") ?? "The Stitch call failed.";
+            throw new StitchException(message2);
+        }
+
+        JsonNode? result = response["result"];
+        if (result is not JsonObject resultObject)
+            throw new StitchException("Unrecognized Stitch answer.");
+
+        if (resultObject["isError"]?.GetValue<bool>() == true)
+            throw new StitchException(TextContent(resultObject) ?? "Stitch returned an error.");
+
+        return Payload(resultObject);
+    }
+
+    /// <summary>List the tool names the server exposes (used by the connection test).</summary>
+    public async Task<IReadOnlyList<string>> ListToolsAsync(CancellationToken ct)
+    {
+        await EnsureInitializedAsync(ct);
+
+        var message = new JsonObject
+        {
+            ["jsonrpc"] = "2.0",
+            ["id"] = _nextId++,
+            ["method"] = "tools/list",
+            ["params"] = new JsonObject(),
+        };
+
+        JsonNode? response = await SendAsync(message, ct);
+        JsonNode? tools = response?["result"]?["tools"];
+        var names = new List<string>();
+        if (tools is JsonArray array)
+        {
+            foreach (JsonNode? item in array)
+            {
+                if (item is JsonObject tool && Text(tool, "name") is { } name)
+                    names.Add(name);
+            }
+        }
+        return names;
+    }
+
+    // ---------------- protocol ----------------
+
+    private async Task EnsureInitializedAsync(CancellationToken ct)
+    {
+        if (_initialized) return;
+
+        var message = new JsonObject
+        {
+            ["jsonrpc"] = "2.0",
+            ["id"] = _nextId++,
+            ["method"] = "initialize",
+            ["params"] = new JsonObject
+            {
+                ["protocolVersion"] = ProtocolVersion,
+                ["capabilities"] = new JsonObject(),
+                ["clientInfo"] = new JsonObject
+                {
+                    ["name"] = "YorteImpact",
+                    ["version"] = "0.1.0",
+                },
+            },
+        };
+
+        JsonNode? response = await SendAsync(message, ct);
+        if (response?["error"] is JsonObject error)
+            throw new StitchException(Text(error, "message") ?? "Stitch did not accept the connection.");
+
+        // The server may negotiate a different protocol version.
+        if (response?["result"]?["protocolVersion"] is JsonValue version
+            && version.TryGetValue<string>(out string? negotiated)
+            && negotiated.Length > 0)
+        {
+            _protocolVersion = negotiated;
+        }
+
+        _initialized = true;
+        await NotifyAsync("notifications/initialized", ct);
+    }
+
+    private async Task NotifyAsync(string method, CancellationToken ct)
+    {
+        var message = new JsonObject
+        {
+            ["jsonrpc"] = "2.0",
+            ["method"] = method,
+        };
+        await SendAsync(message, ct);
+    }
+
+    private async Task<JsonNode?> SendAsync(JsonObject message, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, _endpoint)
+        {
+            Content = new StringContent(message.ToJsonString(), Encoding.UTF8, "application/json"),
+        };
+        request.Headers.TryAddWithoutValidation("x-goog-api-key", _apiKey);
+        request.Headers.TryAddWithoutValidation("Accept", "application/json, text/event-stream");
+        request.Headers.TryAddWithoutValidation("MCP-Protocol-Version", _protocolVersion);
+        if (!string.IsNullOrEmpty(_sessionId))
+            request.Headers.TryAddWithoutValidation("Mcp-Session-Id", _sessionId);
+
+        HttpResponseMessage response;
+        try
+        {
+            response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new StitchException("The Stitch request timed out.");
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new StitchException("Could not reach Stitch. Check your internet connection.", ex);
+        }
+
+        using (response)
+        {
+            if (response.Headers.TryGetValues("Mcp-Session-Id", out var sessionValues))
+                _sessionId = sessionValues.FirstOrDefault();
+
+            if (!response.IsSuccessStatusCode)
+            {
+                string body = await SafeReadAsync(response, ct);
+                throw CreateHttpError(response.StatusCode, body);
+            }
+
+            string contentType = response.Content.Headers.ContentType?.MediaType ?? "";
+            if (contentType.Contains("text/event-stream", StringComparison.OrdinalIgnoreCase))
+                return await ReadEventStreamAsync(response, ct);
+
+            string text = await response.Content.ReadAsStringAsync(ct);
+            if (string.IsNullOrWhiteSpace(text)) return null;
+            try
+            {
+                return JsonNode.Parse(text);
+            }
+            catch (JsonException ex)
+            {
+                throw new StitchException("Malformed answer from Stitch.", ex);
+            }
+        }
+    }
+
+    /// <summary>Reads an SSE stream and returns the first complete JSON message.</summary>
+    private static async Task<JsonNode?> ReadEventStreamAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        await using var stream = await response.Content.ReadAsStreamAsync(ct);
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+
+        while (!reader.EndOfStream)
+        {
+            string line = await reader.ReadLineAsync(ct) ?? "";
+            if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
+
+            string payload = line[5..].Trim();
+            if (payload.Length == 0) continue;
+
+            JsonNode? node;
+            try
+            {
+                node = JsonNode.Parse(payload);
+            }
+            catch (JsonException)
+            {
+                continue;
+            }
+
+            if (node is JsonObject obj && (obj.ContainsKey("result") || obj.ContainsKey("error")))
+                return node;
+        }
+        return null;
+    }
+
+    private static async Task<string> SafeReadAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        try
+        {
+            return await response.Content.ReadAsStringAsync(ct);
+        }
+        catch
+        {
+            return "";
+        }
+    }
+
+    // ---------------- payload helpers ----------------
+
+    /// <summary>The tool payload: structured content when the server sends it, else the text block.</summary>
+    private static JsonNode? Payload(JsonObject result)
+    {
+        if (result["structuredContent"] is JsonObject structured) return structured;
+
+        string? text = TextContent(result);
+        if (string.IsNullOrWhiteSpace(text)) return null;
+
+        try
+        {
+            return JsonNode.Parse(text);
+        }
+        catch (JsonException)
+        {
+            return JsonValue.Create(text);
+        }
+    }
+
+    private static string? TextContent(JsonObject result)
+    {
+        if (result["content"] is not JsonArray content) return null;
+
+        var parts = new List<string>();
+        foreach (JsonNode? item in content)
+        {
+            if (item is JsonObject block && Text(block, "text") is { } text)
+                parts.Add(text);
+        }
+        return parts.Count == 0 ? null : string.Join("\n", parts);
+    }
+
+    private static string? Text(JsonObject node, string name) =>
+        node.TryGetPropertyValue(name, out JsonNode? value) && value is JsonValue jsonValue
+            && jsonValue.TryGetValue<string>(out string? text) ? text : null;
+
+    private static StitchException CreateHttpError(HttpStatusCode status, string body)
+    {
+        string detail = ExtractErrorDetail(body);
+        string message = status switch
+        {
+            HttpStatusCode.Unauthorized =>
+                "The Stitch API key is wrong or missing access (401). Check the key in Settings.",
+            HttpStatusCode.Forbidden =>
+                "Stitch blocked the request (403). The key needs access to Stitch.",
+            HttpStatusCode.NotFound =>
+                "Stitch did not find the tool or the endpoint (404). Check the Base URL.",
+            HttpStatusCode.TooManyRequests =>
+                "Stitch rate limit reached (429). Try again in a moment.",
+            HttpStatusCode.BadRequest =>
+                "Stitch rejected the request (400). Check the prompt and the parameters.",
+            _ => (int)status >= 500
+                ? "Temporary Stitch error (" + (int)status + "). Try again later."
+                : "Stitch returned an error (" + (int)status + ").",
+        };
+
+        if (detail.Length > 0) message += " " + detail;
+        return new StitchException(message);
+    }
+
+    private static string ExtractErrorDetail(string body)
+    {
+        if (string.IsNullOrWhiteSpace(body)) return "";
+        try
+        {
+            using var document = JsonDocument.Parse(body);
+            JsonElement root = document.RootElement;
+            if (!root.TryGetProperty("error", out JsonElement error)) return "";
+
+            string detail;
+            if (error.ValueKind == JsonValueKind.String)
+            {
+                detail = error.GetString() ?? "";
+            }
+            else if (error.ValueKind == JsonValueKind.Object
+                     && error.TryGetProperty("message", out JsonElement message)
+                     && message.ValueKind == JsonValueKind.String)
+            {
+                detail = message.GetString() ?? "";
+            }
+            else
+            {
+                detail = "";
+            }
+
+            detail = detail.Replace('\r', ' ').Replace('\n', ' ').Trim();
+            return detail.Length <= 240 ? detail : detail[..240] + "…";
+        }
+        catch
+        {
+            return "";
+        }
+    }
+}

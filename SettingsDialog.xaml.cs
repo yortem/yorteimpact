@@ -1,8 +1,10 @@
 using System.Windows;
 using System.Windows.Navigation;
 using System.Diagnostics;
+using System.Threading;
 using YorteImpact.Services;
 using YorteImpact.Services.Ai;
+using YorteImpact.Services.Stitch;
 
 namespace YorteImpact;
 
@@ -14,6 +16,7 @@ public partial class SettingsDialog : Window
 {
     private AiProviderKind _aiProvider;
     private bool _aiTesting;
+    private bool _stitchTesting;
 
     public AppSettings Settings { get; }
 
@@ -37,6 +40,11 @@ public partial class SettingsDialog : Window
         AiKeyBox.Password = ai.ApiKey;
         AiTwoPassBtn.IsChecked = ai.TwoPass;
         RefreshProviderButtons();
+
+        var stitch = settings.Stitch ?? new StitchSettings();
+        stitch.Normalize();
+        StitchBaseUrlBox.Text = stitch.BaseUrl;
+        StitchKeyBox.Password = stitch.ApiKey;
 
         if (showIntegrations) IntegrationsTab_Click(this, new RoutedEventArgs());
     }
@@ -70,6 +78,7 @@ public partial class SettingsDialog : Window
         Settings.DefaultCanvasTransparent = BgTransparent.IsChecked == true;
         Settings.PixabayApiKey = PixabayKeyBox.Text.Trim();
         Settings.Ai = ai;
+        Settings.Stitch = BuildStitchSettings();
         Settings.Save();
         DialogResult = true;
     }
@@ -165,8 +174,66 @@ public partial class SettingsDialog : Window
         }
     }
 
-    private AiProviderSettings BuildAiSettings()
+    private StitchSettings BuildStitchSettings()
     {
+        var current = Settings.Stitch ?? new StitchSettings();
+        var stitch = new StitchSettings
+        {
+            BaseUrl = StitchBaseUrlBox.Text.Trim(),
+            ApiKey = StitchKeyBox.Password,
+            DeviceType = current.DeviceType,
+            ModelId = current.ModelId,
+            ProjectId = current.ProjectId,
+            ScreenId = current.ScreenId,
+        };
+        stitch.Normalize();
+        return stitch;
+    }
+
+    private async void StitchTest_Click(object sender, RoutedEventArgs e)
+    {
+        if (_stitchTesting) return;
+
+        var stitch = BuildStitchSettings();
+        if (string.IsNullOrWhiteSpace(stitch.ApiKey))
+        {
+            StitchTestText.Foreground = System.Windows.Media.Brushes.OrangeRed;
+            StitchTestText.Text = "Enter an API key first.";
+            return;
+        }
+
+        _stitchTesting = true;
+        StitchTestBtn.IsEnabled = false;
+        StitchTestText.Foreground = FindResource("Muted") as System.Windows.Media.Brush;
+        StitchTestText.Text = "Testing…";
+
+        try
+        {
+            var service = new StitchService(stitch);
+            var tools = await service.ListToolsAsync(CancellationToken.None);
+            StitchTestText.Foreground = System.Windows.Media.Brushes.LightGreen;
+            StitchTestText.Text = tools.Count > 0
+                ? $"Connected — {tools.Count} tools available."
+                : "Connected, but the server listed no tools.";
+        }
+        catch (StitchException ex)
+        {
+            StitchTestText.Foreground = System.Windows.Media.Brushes.OrangeRed;
+            StitchTestText.Text = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            StitchTestText.Foreground = System.Windows.Media.Brushes.OrangeRed;
+            StitchTestText.Text = ex.Message;
+        }
+        finally
+        {
+            _stitchTesting = false;
+            StitchTestBtn.IsEnabled = true;
+        }
+    }
+
+    private AiProviderSettings BuildAiSettings()    {
         var current = Settings.Ai ?? new AiProviderSettings();
         var ai = new AiProviderSettings
         {

@@ -1377,6 +1377,22 @@
               <TextBlock Text="Copy for AI" Margin="7,0,0,0" VerticalAlignment="Center"/>
             </StackPanel>
           </Button>
+          <Button x:Name="StitchBtn" Style="{StaticResource TopBtn}" Click="Stitch_Click"
+                  ToolTip="Generate a screen with Stitch, mark it up and send it back">
+            <StackPanel Orientation="Horizontal">
+              <Viewbox Width="16" Height="16">
+                <Canvas Width="24" Height="24">
+                  <Path Data="M3,5 H9 V19 H3 Z M12,5 H21 V13 H12 Z"
+                        Stroke="{StaticResource IconBrush}" StrokeThickness="1.6"
+                        StrokeLineJoin="Round" Fill="Transparent"/>
+                  <Path Data="M12,16 H21 V19 H12 Z"
+                        Stroke="{StaticResource IconBrush}" StrokeThickness="1.6"
+                        StrokeLineJoin="Round" Fill="Transparent"/>
+                </Canvas>
+              </Viewbox>
+              <TextBlock Text="Stitch" Margin="7,0,0,0" VerticalAlignment="Center"/>
+            </StackPanel>
+          </Button>
           <Button Style="{StaticResource TopBtn}" Click="CopyCanvasImage_Click" ToolTip="Copy the whole canvas as one image at its original size">
             <StackPanel Orientation="Horizontal">
               <Viewbox Width="16" Height="16">

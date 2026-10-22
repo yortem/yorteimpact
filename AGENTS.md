@@ -131,6 +131,9 @@ live in `%AppData%\YorteImpact\settings.json`.
   the model omits it; right alignment needs a full text column, not a tight box.
 - Chat bubbles show one natural summary per round. Do not append the
   per-command `report.Applied` labels to the chat; those are for status counts.
+- A Stitch screenshot lands on the canvas as one image element at its original
+  size. Notes drawn after the placement are what gets uploaded back, and they
+  are removed when the new screenshot arrives (unless the user opts out).
 - Never invent a price or number that is absent from the current instruction.
   Chat history is context only; do not reuse a price from an earlier turn.
 - `AiCanvasBrief` marks images with a meaningful alpha area as
@@ -251,6 +254,8 @@ Search for these names instead of scanning the file:
 - AI chat: `SideAiBtn`, `AiChatPanel`, `BindAiChat`, `RefreshAiChat`,
   `SendAiPromptAsync`, `CaptureAiCanvasPng`, `AfterAiApply`, `AiConfirmBar`,
   `ResolveAiConfirm`
+- Stitch: `StitchBtn`, `Stitch_Click`, `StitchDialog`, `PlaceStitchScreens`,
+  `CaptureCanvasPngBytes`, `StitchImage`/`StitchBaseIds` on the tab
 - Undo: `PushUndo`, `ArmInspectorUndo`
 - Persistence: `YorteProjectService.Capture/ToDto/ApplyTo`, `Persist...`
 - Export/copy: `SaveDocument`, `SliceExportService`
@@ -285,6 +290,7 @@ Search for these names instead of scanning the file:
 | Controls | `SelectionOverlay`, `ValueSlider`, `ColorPickerDialog`, `TextElementView` |
 | Raster services | `BrushEngine`, `BackgroundRemoverService`, `CanvasSampler`, `ContourService`, `ScreenColorSampler`, `PhotoAdjustmentService`, `GlassEffectService` |
 | AI assistant | `Services/Ai/AiClient`, `AiChatService`, `AiCommandApplier`, `AiCanvasBrief`, `AiPromptBuilder`, `AiKeyProtector`, `AiProviderSettings` |
+| Stitch generator | `Services/Stitch/StitchClient` (MCP over HTTP), `StitchService`, `StitchSettings`, `StitchDialog` |
 | IO/settings | `YorteProjectService` (`.yimpact`), `AppSettings`, `ClipboardHelper` |
 | Render/slicing | `SliceExportService`, `SliceCutService`, `ResizeService` |
 | Undo/window | `UndoService`, `DarkTitleBar` |

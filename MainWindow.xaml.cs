@@ -23,6 +23,7 @@ using YorteImpact.Controls;
 using YorteImpact.Models;
 using YorteImpact.Services;
 using YorteImpact.Services.Ai;
+using YorteImpact.Services.Stitch;
 using YorteImpact.ViewModels;
 
 namespace YorteImpact;
@@ -69,6 +70,12 @@ public partial class MainWindow : Window
         public double ScrollX { get; set; }
         public double ScrollY { get; set; }
         public AiChatService AiChat { get; } = new();
+
+        /// <summary>Image element holding the last Stitch screenshot.</summary>
+        public ImageElement? StitchImage { get; set; }
+
+        /// <summary>Elements that existed when the Stitch screenshot was placed (notes are the rest).</summary>
+        public HashSet<Guid> StitchBaseIds { get; } = new();
     }
 
     private sealed class BrushPresetItem
@@ -163,6 +170,7 @@ public partial class MainWindow : Window
 
     // AI chat panel
     private AiChatService? _boundAiChat;
+    private StitchDialog? _stitchDialog;
     private TaskCompletionSource<bool>? _aiConfirm;
     private bool _aiPanelVisible;
     private bool _aiPreparing;
@@ -4394,6 +4402,8 @@ public partial class MainWindow : Window
         _settings.PixabayApiKey = dlg.Settings.PixabayApiKey ?? "";
         _settings.Ai = dlg.Settings.Ai?.Clone() ?? new AiProviderSettings();
         _settings.Ai.Normalize();
+        _settings.Stitch = dlg.Settings.Stitch?.Clone() ?? new StitchSettings();
+        _settings.Stitch.Normalize();
         RefreshAiModelLabel();
         StatusText.Text =
             $"Settings saved — default canvas {dlg.Settings.DefaultCanvasWidth}×{dlg.Settings.DefaultCanvasHeight} px on next launch.";
@@ -10421,8 +10431,192 @@ public partial class MainWindow : Window
             StatusText.Text = $"AI applied {report.Applied.Count} change{(report.Applied.Count == 1 ? "" : "s")} to the canvas.";
     }
 
-    private void AiResizeGrip_MouseDown(object sender, MouseButtonEventArgs e)
+    // =================================================================
+    // Stitch: generate a screen, mark it up, send it back
+    // =================================================================
+
+    private void Stitch_Click(object sender, RoutedEventArgs e)
     {
+        if (_activeTab < 0 || _activeTab >= _tabs.Count) return;
+
+        if (_stitchDialog != null)
+        {
+            if (_stitchDialog.IsVisible) _stitchDialog.Activate();
+            return;
+        }
+
+        _settings.Stitch ??= new StitchSettings();
+        _settings.Stitch.Normalize();
+
+        if (string.IsNullOrWhiteSpace(_settings.Stitch.ApiKey))
+        {
+            StatusText.Text = "Add a Stitch API key in Settings → Integrations to generate screens.";
+            OpenSettings(true);
+            return;
+        }
+
+        var dlg = new StitchDialog(_settings.Stitch, CaptureCanvasPngBytes) { Owner = this };
+        dlg.Completed += result => PlaceStitchScreens(result);
+        dlg.Closed += (_, _) => _stitchDialog = null;
+        _stitchDialog = dlg;
+        dlg.Show();
+    }
+
+    /// <summary>Full resolution PNG of the artboard — the mockup sent back to Stitch.</summary>
+    private byte[]? CaptureCanvasPngBytes()
+    {
+        try
+        {
+            ElementHost.UpdateLayout();
+            RefreshGlassBackdrops();
+            var art = _doc.ArtboardRect;
+            if (art.Width < 1 || art.Height < 1) return null;
+
+            BitmapSource bmp = SliceExportService.RenderRegion(
+                ElementHost, art, _doc.CanvasTransparent ? null : _doc.CanvasColor, 1.0, 96);
+
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(bmp));
+            using var stream = new MemoryStream();
+            encoder.Save(stream);
+            return stream.ToArray();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private async void PlaceStitchScreens(StitchDialogResult result)
+    {
+        if (_activeTab < 0 || _activeTab >= _tabs.Count) return;
+        var tab = _tabs[_activeTab];
+
+        var service = new StitchService(_settings.Stitch);
+        var bitmaps = new List<BitmapSource>();
+        foreach (StitchScreen screen in result.Screens)
+        {
+            if (screen.ImageUrl == null) continue;
+            try
+            {
+                byte[] bytes = await service.DownloadAsync(screen.ImageUrl, CancellationToken.None);
+                bitmaps.Add(DecodeBitmap(bytes));
+            }
+            catch (StitchException ex)
+            {
+                StatusText.Text = ex.Message;
+            }
+            catch (Exception)
+            {
+                StatusText.Text = "The Stitch screenshot could not be decoded as an image.";
+            }
+        }
+
+        if (bitmaps.Count == 0)
+        {
+            StatusText.Text = "Stitch did not return a screenshot.";
+            return;
+        }
+
+        PushUndo();
+
+        if (result.IsFix) ReplaceStitchImage(tab, bitmaps[0], result.ClearNotes);
+        else AddStitchImages(tab, bitmaps);
+
+        _doc.NormalizeZ();
+        OnSelectionChanged();
+        RefreshInspector();
+        RefreshActiveTabMeta();
+        _settings.Save();
+
+        StatusText.Text = result.IsFix
+            ? "Stitch updated the screen — your notes were sent with it."
+            : $"Stitch placed {bitmaps.Count} screen{(bitmaps.Count == 1 ? "" : "s")} on the canvas.";
+    }
+
+    /// <summary>Adds the returned screenshots next to the previous one.</summary>
+    private void AddStitchImages(EditorTab tab, List<BitmapSource> bitmaps)
+    {
+        var art = _doc.ArtboardRect;
+        double cursorX = art.Left;
+        double cursorY = art.Top;
+
+        if (tab.StitchImage is { } tracked && _doc.Elements.Contains(tracked))
+        {
+            cursorX = tracked.X + tracked.Width + 32;
+            cursorY = tracked.Y;
+        }
+
+        foreach (BitmapSource bmp in bitmaps)
+        {
+            var image = new ImageElement();
+            image.SetBitmap(bmp); // one canvas unit per image pixel
+            image.X = cursorX;
+            image.Y = cursorY;
+            _doc.Add(image);
+            _doc.Select(image);
+
+            // The newest screenshot is the one a later fix replaces.
+            tab.StitchImage = image;
+            cursorX += image.Width + 32;
+        }
+
+        // Everything that was on the canvas before is the base; later elements
+        // are the notes drawn on top of the screenshot.
+        tab.StitchBaseIds.Clear();
+        foreach (DesignElement element in _doc.Elements)
+        {
+            if (!element.IsBackgroundLayer) tab.StitchBaseIds.Add(element.Id);
+        }
+    }
+
+    /// <summary>Swaps the tracked screenshot for the new one and drops the notes.</summary>
+    private void ReplaceStitchImage(EditorTab tab, BitmapSource bmp, bool clearNotes)
+    {
+        if (clearNotes)
+        {
+            var notes = _doc.Elements
+                .Where(e => !e.IsBackgroundLayer
+                            && e != tab.StitchImage
+                            && !tab.StitchBaseIds.Contains(e.Id))
+                .ToList();
+            foreach (DesignElement note in notes) _doc.RemoveElement(note);
+        }
+
+        if (tab.StitchImage is { } tracked && _doc.Elements.Contains(tracked))
+        {
+            tracked.SetBitmap(bmp);
+            _doc.Select(tracked);
+        }
+        else
+        {
+            var image = new ImageElement();
+            image.SetBitmap(bmp);
+            image.X = _doc.ArtboardRect.Left;
+            image.Y = _doc.ArtboardRect.Top;
+            _doc.Add(image);
+            _doc.Select(image);
+            tab.StitchImage = image;
+        }
+
+        tab.StitchBaseIds.Clear();
+        foreach (DesignElement element in _doc.Elements)
+        {
+            if (!element.IsBackgroundLayer) tab.StitchBaseIds.Add(element.Id);
+        }
+    }
+
+    private static BitmapSource DecodeBitmap(byte[] bytes)
+    {
+        using var stream = new MemoryStream(bytes);
+        var decoder = BitmapDecoder.Create(
+            stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+        BitmapFrame frame = decoder.Frames[0];
+        frame.Freeze();
+        return frame;
+    }
+
+    private void AiResizeGrip_MouseDown(object sender, MouseButtonEventArgs e)    {
         if (e.ChangedButton != MouseButton.Left) return;
         _aiResizing = true;
         _aiResizeStartY = e.GetPosition(this).Y;

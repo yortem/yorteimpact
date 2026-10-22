@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Text.Json;
 using YorteImpact.Services.Ai;
+using YorteImpact.Services.Stitch;
 
 namespace YorteImpact.Services;
 
@@ -49,6 +50,12 @@ public sealed class AppSettings
     /// </summary>
     public AiProviderSettings Ai { get; set; } = new();
 
+    /// <summary>
+    /// Stitch design generator connection. The API key is encrypted with DPAPI
+    /// by <see cref="Save"/> and decrypted by <see cref="Load"/>.
+    /// </summary>
+    public StitchSettings Stitch { get; set; } = new();
+
     private static string FilePath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
         "YorteImpact", "settings.json");
@@ -65,6 +72,9 @@ public sealed class AppSettings
                     settings.Ai ??= new AiProviderSettings();
                     settings.Ai.Normalize();
                     settings.Ai.ApiKey = AiKeyProtector.Unprotect(settings.Ai.ApiKey);
+                    settings.Stitch ??= new StitchSettings();
+                    settings.Stitch.Normalize();
+                    settings.Stitch.ApiKey = AiKeyProtector.Unprotect(settings.Stitch.ApiKey);
                     return settings;
                 }
             }
@@ -80,10 +90,14 @@ public sealed class AppSettings
     {
         Ai ??= new AiProviderSettings();
         Ai.Normalize();
+        Stitch ??= new StitchSettings();
+        Stitch.Normalize();
         string plainKey = Ai.ApiKey;
+        string plainStitchKey = Stitch.ApiKey;
         try
         {
             Ai.ApiKey = AiKeyProtector.Protect(plainKey);
+            Stitch.ApiKey = AiKeyProtector.Protect(plainStitchKey);
             Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
             File.WriteAllText(FilePath,
                 JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
@@ -95,6 +109,7 @@ public sealed class AppSettings
         finally
         {
             Ai.ApiKey = plainKey;
+            Stitch.ApiKey = plainStitchKey;
         }
     }
 }
