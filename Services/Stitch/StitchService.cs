@@ -32,7 +32,7 @@ public sealed class StitchService
     }
 
     public async Task<IReadOnlyList<string>> ListToolsAsync(CancellationToken ct) =>
-        await _client.ListToolsAsync(ct);
+        await _client.GetToolsAsync(ct);
 
     /// <summary>Generate a new screen from a prompt.</summary>
     public async Task<List<StitchScreen>> GenerateAsync(string prompt, CancellationToken ct)
@@ -47,7 +47,7 @@ public sealed class StitchService
         };
         if (_settings.ModelId.Length > 0) args["modelId"] = _settings.ModelId;
 
-        JsonNode? payload = await _client.CallToolAsync("generate_screen_from_text", args, ct);
+        JsonNode? payload = await CallAsync("screen.generate", args, ct);
         List<StitchScreen> screens = await ResolveScreensAsync(payload, projectId, ct);
         Remember(screens, projectId);
         return screens;
@@ -73,7 +73,7 @@ public sealed class StitchService
             },
         };
 
-        JsonNode? payload = await _client.CallToolAsync("generate_variants", args, ct);
+        JsonNode? payload = await CallAsync("screen.variants", args, ct);
         List<StitchScreen> screens = await ResolveScreensAsync(payload, projectId, ct);
         Remember(screens, projectId);
         return screens;
@@ -94,7 +94,7 @@ public sealed class StitchService
             ["prompt"] = prompt,
         };
 
-        JsonNode? payload = await _client.CallToolAsync("edit_screens", args, ct);
+        JsonNode? payload = await CallAsync("screen.edit", args, ct);
         List<StitchScreen> screens = await ResolveScreensAsync(payload, projectId, ct);
         Remember(screens, projectId);
         return screens;
@@ -111,36 +111,19 @@ public sealed class StitchService
         string projectId = await EnsureProjectAsync(ct);
         string base64 = Convert.ToBase64String(png);
 
-        StitchException? lastError = null;
-        foreach (string tool in UploadToolNames)
+        var args = new JsonObject
         {
-            var args = new JsonObject
-            {
-                ["projectId"] = projectId,
-                ["title"] = title,
-                ["fileName"] = "canvas.png",
-                ["mimeType"] = "image/png",
-                ["imageBase64"] = base64,
-            };
+            ["projectId"] = projectId,
+            ["title"] = title,
+            ["fileName"] = "canvas.png",
+            ["mimeType"] = "image/png",
+            ["imageBase64"] = base64,
+        };
 
-            JsonNode? payload;
-            try
-            {
-                payload = await _client.CallToolAsync(tool, args, ct);
-            }
-            catch (StitchException ex)
-            {
-                lastError = ex;
-                if (!LooksLikeUnknownTool(ex.Message)) throw;
-                continue;
-            }
-
-            List<StitchScreen> screens = await ResolveScreensAsync(payload, projectId, ct);
-            Remember(screens, projectId);
-            return screens;
-        }
-
-        throw lastError ?? new StitchException("Stitch exposes no tool for uploading an image.");
+        JsonNode? payload = await CallAsync("image.upload", args, ct);
+        List<StitchScreen> screens = await ResolveScreensAsync(payload, projectId, ct);
+        Remember(screens, projectId);
+        return screens;
     }
 
     /// <summary>Download the screenshot of a screen.</summary>
@@ -153,6 +136,161 @@ public sealed class StitchService
         return await response.Content.ReadAsByteArrayAsync(ct);
     }
 
+    // ---------------- tool resolution ----------------
+
+    /// <summary>
+    /// Calls a tool by intent. The server's own tool names are used when they
+    /// exist; otherwise the closest matching name is picked, so a renamed or
+    /// restructured server still works.
+    /// </summary>
+    private async Task<JsonNode?> CallAsync(string kind, JsonObject args, CancellationToken ct)
+    {
+        string tool = await ResolveToolAsync(kind, ct);
+        JsonObject adapted = await AdaptArgumentsAsync(tool, args, ct);
+        try
+        {
+            return await _client.CallToolAsync(tool, adapted, ct);
+        }
+        catch (StitchException ex) when (LooksLikeBadArguments(ex.Message))
+        {
+            // The server may expect snake_case argument names.
+            return await _client.CallToolAsync(tool, ToSnakeCase(adapted), ct);
+        }
+    }
+
+    /// <summary>Renames arguments to the names the tool schema declares.</summary>
+    private async Task<JsonObject> AdaptArgumentsAsync(string tool, JsonObject args, CancellationToken ct)
+    {
+        IReadOnlyDictionary<string, IReadOnlyList<string>> schemas =
+            await _client.GetToolArgumentsAsync(ct);
+        if (!schemas.TryGetValue(tool, out IReadOnlyList<string>? accepted) || accepted.Count == 0)
+            return args;
+
+        var result = new JsonObject();
+        foreach (KeyValuePair<string, JsonNode?> pair in args)
+        {
+            string key = pair.Key;
+            if (!accepted.Contains(key, StringComparer.OrdinalIgnoreCase))
+            {
+                foreach (string candidate in accepted)
+                {
+                    if (string.Equals(Normalize(candidate), Normalize(key), StringComparison.Ordinal))
+                    {
+                        key = candidate;
+                        break;
+                    }
+                }
+            }
+            result[key] = pair.Value?.DeepClone();
+        }
+        return result;
+    }
+
+    private async Task<string> ResolveToolAsync(string kind, CancellationToken ct)
+    {
+        IReadOnlyList<string> tools = await _client.GetToolsAsync(ct);
+
+        string[] preferred = kind switch
+        {
+            "project.create" => new[] { "create_project" },
+            "screen.generate" => new[] { "generate_screen_from_text" },
+            "screen.edit" => new[] { "edit_screens" },
+            "screen.variants" => new[] { "generate_variants" },
+            "screen.get" => new[] { "get_screen" },
+            "image.upload" => new[] { "upload_image", "upload_image_to_project", "upload" },
+            _ => Array.Empty<string>(),
+        };
+
+        foreach (string name in preferred)
+        {
+            foreach (string tool in tools)
+            {
+                if (string.Equals(tool, name, StringComparison.OrdinalIgnoreCase)) return tool;
+            }
+        }
+
+        string? match = kind switch
+        {
+            "project.create" => Match(tools, t => Has(t, "project") && (Has(t, "create") || Has(t, "new"))),
+            "screen.generate" => Match(tools, t => Has(t, "screen") && Has(t, "generate")),
+            "screen.edit" => Match(tools, t => Has(t, "screen") && Has(t, "edit")),
+            "screen.variants" => Match(tools, t => Has(t, "variant")),
+            "screen.get" => Match(tools, t => Has(t, "screen") && Has(t, "get")
+                                          && !Has(t, "image") && !Has(t, "html") && !Has(t, "code")),
+            "image.upload" => Match(tools, t => Has(t, "upload")
+                                          || (Has(t, "image") && (Has(t, "create") || Has(t, "add")))),
+            _ => null,
+        };
+
+        if (match != null) return match;
+
+        throw new StitchException(
+            $"Stitch has no tool for {kind}. Available: "
+            + (tools.Count == 0 ? "none" : string.Join(", ", tools)));
+    }
+
+    /// <summary>Shortest matching tool name wins, so a specific name beats a general one.</summary>
+    private static string? Match(IEnumerable<string> tools, Func<string, bool> predicate)
+    {
+        string? best = null;
+        foreach (string tool in tools)
+        {
+            if (!predicate(Normalize(tool))) continue;
+            if (best == null || tool.Length < best.Length) best = tool;
+        }
+        return best;
+    }
+
+    private static string Normalize(string name)
+    {
+        var chars = new List<char>(name.Length);
+        foreach (char c in name)
+        {
+            if (char.IsLetterOrDigit(c)) chars.Add(char.ToLowerInvariant(c));
+        }
+        return new string(chars.ToArray());
+    }
+
+    private static bool Has(string normalized, string fragment) =>
+        normalized.Contains(fragment, StringComparison.Ordinal);
+
+    private static bool LooksLikeBadArguments(string message) =>
+        message.Contains("invalid", StringComparison.OrdinalIgnoreCase)
+        || message.Contains("unknown argument", StringComparison.OrdinalIgnoreCase)
+        || message.Contains("required", StringComparison.OrdinalIgnoreCase)
+        || message.Contains("400", StringComparison.Ordinal);
+
+    /// <summary>Rewrites argument names to snake_case (projectId → project_id).</summary>
+    private static JsonObject ToSnakeCase(JsonObject args)
+    {
+        var result = new JsonObject();
+        foreach (KeyValuePair<string, JsonNode?> pair in args)
+        {
+            string key = ToSnakeCase(pair.Key);
+            result[key] = pair.Value?.DeepClone();
+        }
+        return result;
+    }
+
+    private static string ToSnakeCase(string name)
+    {
+        var sb = new System.Text.StringBuilder(name.Length + 4);
+        for (int i = 0; i < name.Length; i++)
+        {
+            char c = name[i];
+            if (char.IsUpper(c))
+            {
+                if (i > 0 && name[i - 1] != '_') sb.Append('_');
+                sb.Append(char.ToLowerInvariant(c));
+            }
+            else
+            {
+                sb.Append(c);
+            }
+        }
+        return sb.ToString();
+    }
+
     // ---------------- project ----------------
 
     private async Task<string> EnsureProjectAsync(CancellationToken ct)
@@ -163,7 +301,7 @@ public sealed class StitchService
         {
             ["title"] = "YorteImpact",
         };
-        JsonNode? payload = await _client.CallToolAsync("create_project", args, ct);
+        JsonNode? payload = await CallAsync("project.create", args, ct);
 
         string? id = FindFirstString(payload, "id") ?? FindFirstString(payload, "name");
         if (string.IsNullOrEmpty(id))
@@ -212,7 +350,7 @@ public sealed class StitchService
                 ["projectId"] = projectId,
                 ["screenId"] = screen.Id,
             };
-            JsonNode? payload = await _client.CallToolAsync("get_screen", args, ct);
+            JsonNode? payload = await CallAsync("screen.get", args, ct);
             return FindImageUrl(payload) ?? FindImageUrlInScreens(ExtractScreens(payload, projectId));
         }
         catch (StitchException)

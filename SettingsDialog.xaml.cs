@@ -213,7 +213,7 @@ public partial class SettingsDialog : Window
             var tools = await service.ListToolsAsync(CancellationToken.None);
             StitchTestText.Foreground = System.Windows.Media.Brushes.LightGreen;
             StitchTestText.Text = tools.Count > 0
-                ? $"Connected — {tools.Count} tools available."
+                ? "Connected — tools: " + string.Join(", ", tools)
                 : "Connected, but the server listed no tools.";
         }
         catch (StitchException ex)

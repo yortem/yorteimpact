@@ -29,6 +29,7 @@ public sealed class StitchClient
     private bool _initialized;
     private string _protocolVersion = ProtocolVersion;
     private string? _sessionId;
+    private IReadOnlyDictionary<string, IReadOnlyList<string>>? _toolArguments;
     private int _nextId = 1;
 
     public StitchClient(string apiKey, string baseUrl)
@@ -62,6 +63,12 @@ public sealed class StitchClient
         if (response["error"] is JsonObject error)
         {
             string message2 = Text(error, "message") ?? "The Stitch call failed.";
+            if (message2.Contains("not found in the list of tools", StringComparison.OrdinalIgnoreCase))
+            {
+                IReadOnlyList<string> names = await SafeListToolsAsync(ct);
+                message2 = $"Stitch has no '{tool}' tool. Available: "
+                    + (names.Count == 0 ? "none" : string.Join(", ", names));
+            }
             throw new StitchException(message2);
         }
 
@@ -75,9 +82,18 @@ public sealed class StitchClient
         return Payload(resultObject);
     }
 
-    /// <summary>List the tool names the server exposes (used by the connection test).</summary>
-    public async Task<IReadOnlyList<string>> ListToolsAsync(CancellationToken ct)
+    /// <summary>The tool names, fetched once and then reused.</summary>
+    public async Task<IReadOnlyList<string>> GetToolsAsync(CancellationToken ct) =>
+        (await GetToolArgumentsAsync(ct)).Keys.ToList();
+
+    /// <summary>
+    /// The argument names every tool accepts, taken from the tool schemas.
+    /// Used to send arguments under the names the server actually expects.
+    /// </summary>
+    public async Task<IReadOnlyDictionary<string, IReadOnlyList<string>>> GetToolArgumentsAsync(CancellationToken ct)
     {
+        if (_toolArguments != null) return _toolArguments;
+
         await EnsureInitializedAsync(ct);
 
         var message = new JsonObject
@@ -90,16 +106,41 @@ public sealed class StitchClient
 
         JsonNode? response = await SendAsync(message, ct);
         JsonNode? tools = response?["result"]?["tools"];
-        var names = new List<string>();
+
+        var map = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
         if (tools is JsonArray array)
         {
             foreach (JsonNode? item in array)
             {
-                if (item is JsonObject tool && Text(tool, "name") is { } name)
-                    names.Add(name);
+                if (item is not JsonObject tool) continue;
+                string? name = Text(tool, "name");
+                if (name == null) continue;
+
+                var arguments = new List<string>();
+                if (tool["inputSchema"] is JsonObject schema
+                    && schema["properties"] is JsonObject properties)
+                {
+                    foreach (KeyValuePair<string, JsonNode?> property in properties)
+                        arguments.Add(property.Key);
+                }
+                map[name] = arguments;
             }
         }
-        return names;
+
+        _toolArguments = map;
+        return map;
+    }
+
+    private async Task<IReadOnlyList<string>> SafeListToolsAsync(CancellationToken ct)
+    {
+        try
+        {
+            return await GetToolsAsync(ct);
+        }
+        catch
+        {
+            return Array.Empty<string>();
+        }
     }
 
     // ---------------- protocol ----------------
