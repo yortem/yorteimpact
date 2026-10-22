@@ -78,6 +78,30 @@
       </Style.Triggers>
     </Style>
 
+    <Style x:Key="GrainLayer" TargetType="Path">
+      <Setter Property="Stretch" Value="None"/>
+      <Setter Property="HorizontalAlignment" Value="Left"/>
+      <Setter Property="VerticalAlignment" Value="Top"/>
+      <Setter Property="IsHitTestVisible" Value="False"/>
+      <Setter Property="Visibility" Value="Collapsed"/>
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding Grain.IsEnabled}" Value="True">
+          <Setter Property="Visibility" Value="Visible"/>
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
+
+    <Style x:Key="GrainImageLayer" TargetType="Border">
+      <Setter Property="CornerRadius" Value="{Binding RenderCornerRadius}"/>
+      <Setter Property="IsHitTestVisible" Value="False"/>
+      <Setter Property="Visibility" Value="Collapsed"/>
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding Grain.IsEnabled}" Value="True">
+          <Setter Property="Visibility" Value="Visible"/>
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
+
     <!-- ===== element templates (View for Model types) ===== -->
     <DataTemplate DataType="{x:Type models:ShapeElement}">
       <Border Width="{Binding Width}" Height="{Binding Height}"
@@ -107,8 +131,35 @@
           <Path Style="{StaticResource GlassLayer}" Data="{Binding ShapeGeometry}"
                 Fill="Transparent" Stroke="{Binding Glass.RimBrush}"
                 StrokeThickness="1.2" StrokeLineJoin="Round"/>
+          <Path Style="{StaticResource GrainLayer}" Data="{Binding ShapeGeometry}"
+                Fill="{Binding Grain.Brush}" Opacity="{Binding Grain.Opacity}"/>
+
+          <!-- Empty template frames advertise that a photo can be dropped on them. -->
+          <Grid x:Name="TemplateDropHint" Visibility="Collapsed" IsHitTestVisible="False">
+            <Rectangle Margin="1" RadiusX="3" RadiusY="3" Fill="Transparent"
+                       Stroke="#992E9BFF" StrokeThickness="1" StrokeDashArray="4 3"/>
+            <Border Width="26" Height="26" CornerRadius="13"
+                    HorizontalAlignment="Center" VerticalAlignment="Center"
+                    Background="#D9080A11" BorderBrush="#802E9BFF" BorderThickness="1">
+              <Viewbox Width="13" Height="13">
+                <Path Data="M2,4 H18 V16 H2 Z M5,13 L8,9 L10,11 L13,7 L18,13"
+                      Stroke="#E6EEF6" StrokeThickness="1.4" Fill="Transparent"
+                      StrokeLineJoin="Round" StrokeStartLineCap="Round"
+                      StrokeEndLineCap="Round"/>
+              </Viewbox>
+            </Border>
+          </Grid>
         </Grid>
       </Border>
+      <DataTemplate.Triggers>
+        <MultiDataTrigger>
+          <MultiDataTrigger.Conditions>
+            <Condition Binding="{Binding IsTemplateFrame}" Value="True"/>
+            <Condition Binding="{Binding FillImage}" Value="{x:Null}"/>
+          </MultiDataTrigger.Conditions>
+          <Setter TargetName="TemplateDropHint" Property="Visibility" Value="Visible"/>
+        </MultiDataTrigger>
+      </DataTemplate.Triggers>
     </DataTemplate>
 
     <DataTemplate DataType="{x:Type models:LineElement}">
@@ -169,6 +220,9 @@
           <Border Style="{StaticResource GlassImageLayer}"
                   Background="Transparent" BorderBrush="{Binding Glass.RimBrush}"
                   BorderThickness="1.2"/>
+          <Border Style="{StaticResource GrainImageLayer}"
+                  Background="{Binding Grain.Brush}" Opacity="{Binding Grain.Opacity}"
+                  OpacityMask="{Binding ImageBrush}"/>
         </Grid>
       </Border>
     </DataTemplate>
@@ -2472,6 +2526,35 @@
                                Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Center"/>
                   </Grid>
                 </Button>
+
+                <!-- Templates Card -->
+                <Button Style="{StaticResource TopBtn}" Click="CategoryTemplates_Click" Margin="4" Padding="10"
+                        Height="110" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                        Background="#111A27" BorderBrush="#1A2636" BorderThickness="1"
+                        ToolTip="Start from a split or photo-collage layout">
+                  <Grid>
+                    <Grid.RowDefinitions>
+                      <RowDefinition Height="*"/>
+                      <RowDefinition Height="Auto"/>
+                      <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <Viewbox Grid.Row="0" Width="26" Height="26">
+                      <Grid Width="24" Height="24">
+                        <Path Data="M3,3H21V21H3Z" Stroke="{StaticResource AccentBrush}"
+                              StrokeThickness="1.6" Fill="Transparent" StrokeLineJoin="Round"/>
+                        <Path Data="M12,3V21M3,12H21" Stroke="{StaticResource AccentBrush}"
+                              StrokeThickness="1.6" Fill="Transparent"/>
+                        <Path Data="M5.5,5.5H9.5V9.5H5.5Z M14.5,5.5H18.5V9.5H14.5Z
+                                     M5.5,14.5H9.5V18.5H5.5Z M14.5,14.5H18.5V18.5H14.5Z"
+                              Fill="{StaticResource AccentBrush}" Opacity="0.75"/>
+                      </Grid>
+                    </Viewbox>
+                    <TextBlock Grid.Row="1" Text="Templates" FontWeight="SemiBold" FontSize="12"
+                               Foreground="#E6EEF6" HorizontalAlignment="Center" Margin="0,6,0,2"/>
+                    <TextBlock Grid.Row="2" Text="Layouts &amp; collages" FontSize="9.5"
+                               Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Center"/>
+                  </Grid>
+                </Button>
               </UniformGrid>
             </ScrollViewer>
           </Grid>
@@ -2802,6 +2885,8 @@
                     <DataTemplate>
                       <Button Style="{StaticResource TopBtn}" Margin="2" Padding="3" Height="92"
                               Click="PhotosTile_Click" Tag="{Binding}"
+                              PreviewMouseLeftButtonDown="PhotosTile_PreviewMouseLeftButtonDown"
+                              PreviewMouseMove="PhotosTile_PreviewMouseMove"
                               ToolTip="{Binding Tags}"
                               Background="#111A27" BorderBrush="#1A2636" BorderThickness="1">
                         <Border Background="#0A0F17" CornerRadius="3">
@@ -2833,6 +2918,150 @@
                 <TextBlock Text="Load more" FontSize="10.5" Foreground="{StaticResource AccentBrush}"/>
               </Button>
             </Grid>
+          </Grid>
+
+          <!-- 4. Templates View -->
+          <Grid x:Name="ElementsTemplatesView" Visibility="Collapsed" Margin="10,10,10,6">
+            <Grid.RowDefinitions>
+              <RowDefinition Height="Auto"/>
+              <RowDefinition Height="Auto"/>
+              <RowDefinition Height="Auto"/>
+              <RowDefinition Height="*"/>
+              <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <Grid Grid.Row="0" Margin="0,0,0,10">
+              <Button Style="{StaticResource TopBtn}" HorizontalAlignment="Left" Click="TemplatesBack_Click"
+                      ToolTip="Back to categories" Padding="6,3">
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock Text="&#x2190;" FontSize="11" Margin="0,0,4,0" Foreground="{StaticResource AccentBrush}"/>
+                  <TextBlock Text="Categories" FontSize="11" Foreground="{StaticResource MutedBrush}"/>
+                </StackPanel>
+              </Button>
+              <TextBlock Text="Templates" FontSize="11" FontWeight="SemiBold"
+                         Foreground="#E6EEF6" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+            </Grid>
+
+            <Border Grid.Row="1" Background="#0B121B" BorderBrush="#1A2636" BorderThickness="1"
+                    CornerRadius="5" Padding="9" Margin="0,0,0,8">
+              <StackPanel>
+                <controls:ValueSlider Inline="True" Caption="Margin" x:Name="TemplateMargin"
+                                      Suffix="px" Decimals="0" Minimum="0" Maximum="400"
+                                      Margin="0,0,0,6" ValueChanged="TemplateMargin_ValueChanged"/>
+                <controls:ValueSlider Inline="True" Caption="Gap" x:Name="TemplateGap"
+                                      Suffix="px" Decimals="0" Minimum="0" Maximum="200"
+                                      ValueChanged="TemplateGap_ValueChanged"/>
+              </StackPanel>
+            </Border>
+
+            <TextBlock Grid.Row="2"
+                       Text="Defaults come from Grid; changes here apply to templates only. Empty frames show a photo icon — drop an image there, or select any shape and drop an image onto it."
+                       TextWrapping="Wrap" FontSize="9.5" Foreground="{StaticResource MutedBrush}"
+                       LineHeight="14" Margin="1,0,1,8"/>
+
+            <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled">
+              <StackPanel>
+                <TextBlock Text="SPLITS" FontSize="9.5" FontWeight="SemiBold"
+                           Foreground="{StaticResource MutedBrush}" Margin="2,0,0,5"/>
+                <ItemsControl x:Name="TemplateSplitsList">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <UniformGrid Columns="2"/>
+                    </ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <Button Style="{StaticResource TopBtn}" Margin="2" Padding="3"
+                              Click="TemplateTile_Click" Tag="{Binding}" ToolTip="{Binding Name}"
+                              Background="#111A27" BorderBrush="#1A2636" BorderThickness="1">
+                        <StackPanel>
+                          <Border Background="#04070D" CornerRadius="3" Height="66" ClipToBounds="True">
+                            <Image Source="{Binding Preview}" Stretch="Uniform"/>
+                          </Border>
+                          <TextBlock Text="{Binding Name}" FontSize="9.5" Foreground="#C7D6E6"
+                                     TextAlignment="Center" TextTrimming="CharacterEllipsis"
+                                     Margin="0,4,0,1"/>
+                        </StackPanel>
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <TextBlock Text="COLLAGES" FontSize="9.5" FontWeight="SemiBold"
+                           Foreground="{StaticResource MutedBrush}" Margin="2,12,0,5"/>
+                <ItemsControl x:Name="TemplateCollagesList">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <UniformGrid Columns="2"/>
+                    </ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <Button Style="{StaticResource TopBtn}" Margin="2" Padding="3"
+                              Click="TemplateTile_Click" Tag="{Binding}" ToolTip="{Binding Name}"
+                              Background="#111A27" BorderBrush="#1A2636" BorderThickness="1">
+                        <StackPanel>
+                          <Border Background="#04070D" CornerRadius="3" Height="66" ClipToBounds="True">
+                            <Image Source="{Binding Preview}" Stretch="Uniform"/>
+                          </Border>
+                          <TextBlock Text="{Binding Name}" FontSize="9.5" Foreground="#C7D6E6"
+                                     TextAlignment="Center" TextTrimming="CharacterEllipsis"
+                                     Margin="0,4,0,1"/>
+                        </StackPanel>
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <TextBlock Text="MASONRY" FontSize="9.5" FontWeight="SemiBold"
+                           Foreground="{StaticResource MutedBrush}" Margin="2,12,0,5"/>
+                <ItemsControl x:Name="TemplateMasonryList">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <UniformGrid Columns="2"/>
+                    </ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <Button Style="{StaticResource TopBtn}" Margin="2" Padding="3"
+                              Click="TemplateTile_Click" Tag="{Binding}" ToolTip="{Binding Name}"
+                              Background="#111A27" BorderBrush="#1A2636" BorderThickness="1">
+                        <StackPanel>
+                          <Border Background="#04070D" CornerRadius="3" Height="66" ClipToBounds="True">
+                            <Image Source="{Binding Preview}" Stretch="Uniform"/>
+                          </Border>
+                          <TextBlock Text="{Binding Name}" FontSize="9.5" Foreground="#C7D6E6"
+                                     TextAlignment="Center" TextTrimming="CharacterEllipsis"
+                                     Margin="0,4,0,1"/>
+                        </StackPanel>
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </ScrollViewer>
+
+            <Border Grid.Row="4" x:Name="TemplateTargetBar" Visibility="Collapsed"
+                    Background="#111A27" BorderBrush="#223248" BorderThickness="1"
+                    CornerRadius="5" Padding="8" Margin="0,8,0,0">
+              <StackPanel>
+                <TextBlock x:Name="TemplateTargetLabel" FontSize="9.5"
+                           Foreground="#C7D6E6" TextWrapping="Wrap" Margin="1,0,1,0"/>
+                <UniformGrid Columns="3" Margin="0,6,0,0">
+                  <Button Content="Artboard" Style="{StaticResource AttrBtn}" Margin="2,0"
+                          Background="#0B121B" BorderBrush="#223248" BorderThickness="1"
+                          Click="TemplateApplyArtboard_Click"/>
+                  <Button x:Name="TemplateTargetSelectionBtn" Content="Selection"
+                          Style="{StaticResource AttrBtn}" Margin="2,0"
+                          Background="#0B121B" BorderBrush="#223248" BorderThickness="1"
+                          Click="TemplateApplySelection_Click"/>
+                  <Button Content="Cancel" Style="{StaticResource AttrBtn}" Margin="2,0"
+                          Background="#0B121B" BorderBrush="#223248" BorderThickness="1"
+                          Click="TemplateCancel_Click"/>
+                </UniformGrid>
+              </StackPanel>
+            </Border>
           </Grid>
         </Grid>
       </Grid>
@@ -3497,6 +3726,33 @@
                            TextWrapping="Wrap" FontSize="10" Foreground="#8EA0B4" LineHeight="15"
                            Margin="0,7,0,0"/>
               </StackPanel>
+
+              <Border Height="1" Background="#1A2636" Margin="0,12,0,10"/>
+
+              <CheckBox x:Name="GrainCheck" Style="{StaticResource DarkSwitch}" Content="Grain"
+                        Checked="GrainCheck_Toggled" Unchecked="GrainCheck_Toggled"/>
+
+              <StackPanel x:Name="GrainOptions" Visibility="Collapsed" Margin="0,8,0,0">
+                <UniformGrid Columns="3" Margin="0,0,0,8">
+                  <ToggleButton x:Name="GrainFineBtn" Style="{StaticResource SegBtn}"
+                                Width="Auto" Height="28" Content="FINE"
+                                Tag="Fine" Click="GrainStyle_Click" ToolTip="Fine pixel grain"/>
+                  <ToggleButton x:Name="GrainFilmBtn" Style="{StaticResource SegBtn}"
+                                Width="Auto" Height="28" Content="FILM"
+                                Tag="Film" Click="GrainStyle_Click" ToolTip="Colored film grain"/>
+                  <ToggleButton x:Name="GrainCoarseBtn" Style="{StaticResource SegBtn}"
+                                Width="Auto" Height="28" Content="COARSE"
+                                Tag="Coarse" Click="GrainStyle_Click" ToolTip="Chunky grain"/>
+                </UniformGrid>
+
+                <controls:ValueSlider Inline="True" Caption="Intensity" x:Name="GrainIntensity" Suffix="%"
+                                      Decimals="0" Minimum="0" Maximum="100"
+                                      ValueChanged="GrainIntensity_ValueChanged"/>
+
+                <TextBlock Text="Adds a texture over the fill or photo without changing it. Fine is subtle pixel grain, Film has colored speckles and Coarse uses larger clumps."
+                           TextWrapping="Wrap" FontSize="10" Foreground="#8EA0B4" LineHeight="15"
+                           Margin="0,7,0,0"/>
+              </StackPanel>
             </StackPanel>
           </Border>
 
@@ -3796,7 +4052,8 @@
               MouseLeftButtonUp="Pasteboard_MouseUp"
               MouseLeave="Pasteboard_MouseLeave"
               ContextMenuOpening="Pasteboard_ContextMenuOpening"
-              AllowDrop="True" Drop="Pasteboard_Drop" DragOver="Pasteboard_DragOver">
+              AllowDrop="True" Drop="Pasteboard_Drop" DragOver="Pasteboard_DragOver"
+              DragLeave="Pasteboard_DragLeave">
         <Canvas.ContextMenu>
           <ContextMenu>
             <MenuItem x:Name="SaveElementTransparentMenuItem"
@@ -3930,6 +4187,11 @@
 
         <Rectangle x:Name="MarqueeVisual" Visibility="Collapsed" IsHitTestVisible="False"
                    Fill="#1A2E9BFF" Stroke="#2E9BFF" StrokeThickness="1" StrokeDashArray="4 3"/>
+
+        <!-- Highlight on the object that will receive a dropped image. -->
+        <Rectangle x:Name="ImageDropTargetVisual" Visibility="Collapsed" IsHitTestVisible="False"
+                   Fill="#162E9BFF" Stroke="#2E9BFF" StrokeThickness="2" StrokeDashArray="5 3"
+                   RadiusX="3" RadiusY="3"/>
 
         <!-- Draw preview: the real shape (fill, border, corner radius) while dragging -->
         <Path x:Name="DrawShapeVisual" Visibility="Collapsed"

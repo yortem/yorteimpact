@@ -169,7 +169,8 @@ edge:
 - **Effects** (shapes and images) — a transparent glass overlay with
   **Frosted**, **Liquid** and **Glossy** looks, plus blur, refraction, rim,
   gloss and noise sliders. The glass samples the elements below the object; the
-  normal fill or photo returns when Glass is turned off.
+  normal fill or photo returns when Glass is turned off. A separate **Grain**
+  texture adds **Fine**, **Film** or **Coarse** grain with an intensity slider.
 
 Value fields use a near-black borderless style; card titles are brighter than
 the muted field labels. The inspector has a thin dark scrollbar.
@@ -398,14 +399,16 @@ saved as editable elements in `.yimpact`.
 
 ### Elements
 
-Open the **Elements** tool (`I`) to browse ready-made shapes, icons and library
-components. A secondary sidebar eases open beside the tool rail, pushing the
-canvas area in step so your work remains centered and visible. The slide uses a
-decelerating curve and a subtle content drift rather than a hard width jump.
-Closing the panel and opening it again always starts from the category tiles.
+Open the **Elements** tool (`I`) to browse ready-made shapes, icons, library
+components and layout templates. A secondary sidebar eases open beside the tool
+rail, pushing the canvas area in step so your work remains centered and visible.
+The slide uses a decelerating curve and a subtle content drift rather than a
+hard width jump. Closing the panel and opening it again always starts from the
+category tiles.
 
 - **Categories** — 2-column tiles categorize available items: the **Iconify
-  Icons** library and the **Pixabay Photos** library.
+  Icons** library, the **Pixabay Photos** library, and ready-made
+  **Templates** for splits, photo collages and masonry layouts.
 - **Search & Insert** — Type a search term and press **Enter** to search; the
   box shows a blinking caret and a highlighted border while it has focus.
   Click any icon to place it onto the center of the canvas.
@@ -446,6 +449,34 @@ canvas as regular image objects.
   the API key, so switching keys never mixes results.
 - Photos are embedded in the `.yimpact` file like any other image, so projects
   stay self-contained, and safe search is always on.
+
+#### Templates
+
+The **Templates** category creates a ready-made split or photo-collage layout
+from empty placeholder frames. It includes left/right and top/bottom splits,
+several 3-photo arrangements with one large frame in a different position, and
+collage layouts from 3 to 10 images. A separate **Masonry** group offers
+staggered column layouts for 5 to 10 photos.
+
+- Each tile is a live preview. Changing **Margin** or **Gap**, or resizing the
+  artboard, updates every preview to show the actual proportions and spacing.
+  The preview draws frames without outlines, so the gaps are easy to judge.
+- **Margin** and **Gap** start from the current **Grid** values. Changing them
+  in the Templates panel affects only new template frames and does not change
+  the canvas grid.
+- Click a template and choose **Artboard** to fill the canvas inside the side
+  margin, or **Selection** to fit the layout into the bounds of the current
+  selection. The choice is asked every time; **Cancel** leaves the canvas
+  unchanged.
+- The result is a set of editable placeholder frames. Empty frames show a small
+  photo icon. Drag a photo tile from the **Photos** category, or an image file
+  from Explorer, onto a frame to fill it. Drop another image to replace it, or
+  use the shape **Replace background with image** command.
+- You can also select any shape or image and drop a photo or image file onto it.
+  A dashed outline shows the object that will receive the image while dragging.
+  Shapes receive the image as their fill; images are replaced in place.
+- Template placeholders and their filled images are saved in `.yimpact` like
+  ordinary shapes, and the whole layout is one undo step.
 
 ### Selection and transforms
 
@@ -557,6 +588,21 @@ its Glass, corner or soft-edge sliders are scrubbed. Export and copy include the
 glass result. Cutting a glass object with a slice flattens the visible rendered
 pixels before trimming, so the gloss, highlight and sampled backdrop stay
 exactly where they were on screen.
+
+### Grain effect
+
+Select a shape or image and enable **Grain** in the Inspector's **Effects**
+card. The grain is drawn over the fill or photo without changing it, so turning
+Grain off restores the original appearance.
+
+- **Fine** — high-frequency monochrome grain for a clean, subtle texture.
+- **Film** — slightly colored speckles for a softer analog look.
+- **Coarse** — larger clumps for a heavier, print-like texture.
+
+Use **Intensity** to set how strong the grain is from 0% to 100%. Grain can be
+combined with Glass; it is drawn on top of the glass. Grain type, intensity and
+the on/off state are saved in `.yimpact` and are part of undo/redo. Export,
+copy and slice cuts include the grain texture.
 
 ## Slicing and clipboard
 

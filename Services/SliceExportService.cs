@@ -211,6 +211,18 @@ public static class SliceExportService
                         VerticalAlignment = VerticalAlignment.Top,
                     });
                 }
+                if (s.Grain.IsEnabled)
+                {
+                    shapeGrid.Children.Add(new System.Windows.Shapes.Path
+                    {
+                        Data = s.ShapeGeometry,
+                        Fill = s.Grain.Brush,
+                        Opacity = s.Grain.Opacity,
+                        Stretch = Stretch.None,
+                        HorizontalAlignment = HorizontalAlignment.Left,
+                        VerticalAlignment = VerticalAlignment.Top,
+                    });
+                }
                 border = new Border
                 {
                     Width = s.Width, Height = s.Height,
@@ -311,6 +323,16 @@ public static class SliceExportService
                         Background = Brushes.Transparent,
                         BorderBrush = im.Glass.RimBrush,
                         BorderThickness = new System.Windows.Thickness(1.2),
+                    });
+                }
+                if (im.Grain.IsEnabled)
+                {
+                    imageGrid.Children.Add(new Border
+                    {
+                        CornerRadius = im.RenderCornerRadius,
+                        Background = im.Grain.Brush,
+                        Opacity = im.Grain.Opacity,
+                        OpacityMask = im.ImageBrush,
                     });
                 }
                 border = new Border

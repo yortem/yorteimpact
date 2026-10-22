@@ -35,6 +35,9 @@ public class ImageElement : DesignElement
     /// <summary>Optional transparent glass overlay; replaces the image while enabled.</summary>
     public GlassEffect Glass { get; } = new();
 
+    /// <summary>Optional grain texture drawn over the image and glass.</summary>
+    public GrainEffect Grain { get; } = new();
+
     public ImageElement()
     {
         PropertyChanged += (_, e) =>
@@ -226,6 +229,7 @@ public class ImageElement : DesignElement
         image.FitMode = FitMode;
         image.Adjustments.CopyFrom(Adjustments);
         image.Glass.CopyFrom(Glass);
+        image.Grain.CopyFrom(Grain);
         image.RefreshPhotoPreview();
     }
 
@@ -255,6 +259,7 @@ public class ImageElement : DesignElement
         };
         c.Adjustments.CopyFrom(Adjustments);
         c.Glass.CopyFrom(Glass);
+        c.Grain.CopyFrom(Grain);
         c.RefreshPhotoPreview();
         return c;
     }

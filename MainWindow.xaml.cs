@@ -197,6 +197,11 @@ public partial class MainWindow : Window
     private bool _suppressInspector;
     private bool _suppressPhoto;
     private bool _suppressGrid;
+    private bool _suppressTemplatePanel;
+    private bool _templateMarginsCustomized;
+    private LayoutTemplate? _pendingTemplate;
+    private static readonly Color TemplateFrameFill = Color.FromArgb(0x24, 0x2E, 0x9B, 0xFF);
+    private static readonly Color TemplateFrameStroke = Color.FromArgb(0xA0, 0x2E, 0x9B, 0xFF);
     private readonly DispatcherTimer _glassRefreshTimer =
         new(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(50) };
     private bool _glassRefreshing;
@@ -275,12 +280,16 @@ public partial class MainWindow : Window
         _suppressLineToolbar = true;
         _suppressPhoto = true;
         _suppressGrid = true;
+        _suppressTemplatePanel = true;
         InitializeComponent();
         _settings.Ai ??= new AiProviderSettings();
         _settings.Ai.Normalize();
         PhotoPresetList.ItemsSource = _photoPresets;
         ShadowPresetList.ItemsSource = _shadowPresets;
         TransparencyPresetList.ItemsSource = _transparencyPresets;
+        TemplateSplitsList.ItemsSource = TemplateService.Splits;
+        TemplateCollagesList.ItemsSource = TemplateService.Collages;
+        TemplateMasonryList.ItemsSource = TemplateService.Masonry;
         _rememberMaximized = _settings.WindowMaximized;
         _startMaximized = _settings.WindowMaximized;
         ApplySavedWindowPlacement();
@@ -304,6 +313,7 @@ public partial class MainWindow : Window
         _suppressLineToolbar = false;
         _suppressPhoto = false;
         _suppressGrid = false;
+        _suppressTemplatePanel = false;
 
         EditorTab first;
         if (!string.IsNullOrWhiteSpace(startupProject))
@@ -464,7 +474,11 @@ public partial class MainWindow : Window
             RefreshGridPanel();
         }
         else if (e.PropertyName is nameof(DesignDocument.ArtboardWidth) or nameof(DesignDocument.ArtboardHeight))
+        {
             RefreshActiveTabMeta();
+            if (ElementsTemplatesView != null && ElementsTemplatesView.Visibility == Visibility.Visible)
+                RefreshTemplatePreviews();
+        }
         else if (e.PropertyName is nameof(DesignDocument.DocumentName))
         {
             UpdateWindowTitle();
@@ -1547,6 +1561,7 @@ public partial class MainWindow : Window
         if (_doc.Selected is not ShapeElement shape || shape.FillImage == null) return;
         PushUndo();
         shape.FillImage = null;
+        if (shape.IsTemplateFrame) shape.StrokeThickness = 1;
         RefreshInspector();
         StatusText.Text = "Shape background image removed.";
     }
@@ -1556,6 +1571,7 @@ public partial class MainWindow : Window
         if (bmp == null) return;
         PushUndo();
         shape.FillImage = bmp;
+        if (shape.IsTemplateFrame) shape.StrokeThickness = 0;
         RefreshInspector();
         StatusText.Text = "Shape background replaced with an image.";
     }
@@ -3701,6 +3717,7 @@ public partial class MainWindow : Window
 
     private void UpdateZoomUI()
     {
+        if (SelectionAdorner != null) SelectionAdorner.Zoom = _zoom;
         string txt = $"{_zoom * 100:F0}%";
         ZoomLabelBtn.Content = txt;
         ZoomStatusText.Text = txt;
@@ -4249,7 +4266,7 @@ public partial class MainWindow : Window
 
                 if (s is ImageElement im)
                 {
-                    if (im.Glass.IsEnabled)
+                    if (im.Glass.IsEnabled || im.Grain.IsEnabled)
                     {
                         RefreshGlassBackdrops();
                         int z = im.ZIndex;
@@ -4259,7 +4276,7 @@ public partial class MainWindow : Window
                         _doc.Elements.Add(flat);
                         _doc.NormalizeZ();
                         _doc.Select(flat);
-                        StatusText.Text = "Cut the slice selection out — glass image flattened to the visible pixels.";
+                        StatusText.Text = "Cut the slice selection out — image flattened to the visible pixels.";
                         SelectionAdorner.InvalidateVisual();
                         return;
                     }
@@ -4640,12 +4657,40 @@ public partial class MainWindow : Window
 
     private void Pasteboard_DragOver(object sender, DragEventArgs e)
     {
-        e.Effects = HasSupportedFileDrop(e) ? DragDropEffects.Copy : DragDropEffects.None;
+        bool photo = e.Data.GetDataPresent(PhotoDragFormat);
+        bool files = HasSupportedFileDrop(e);
+        bool singleImage = e.Data.GetData(DataFormats.FileDrop) is string[] dropped &&
+                           dropped.Length == 1 && IsSupportedImageFile(dropped[0]);
+        DesignElement? target = photo || singleImage
+            ? ImageDropTargetAt(e.GetPosition(Pasteboard))
+            : null;
+
+        ShowImageDropTarget(target);
+        e.Effects = files || (photo && target != null)
+            ? DragDropEffects.Copy
+            : DragDropEffects.None;
         e.Handled = true;
     }
 
-    private void Pasteboard_Drop(object sender, DragEventArgs e)
+    private void Pasteboard_DragLeave(object sender, DragEventArgs e) =>
+        ShowImageDropTarget(null);
+
+    private async void Pasteboard_Drop(object sender, DragEventArgs e)
     {
+        var position = e.GetPosition(Pasteboard);
+        ShowImageDropTarget(null);
+
+        if (e.Data.GetDataPresent(PhotoDragFormat) &&
+            e.Data.GetData(PhotoDragFormat) is PhotoItem photo)
+        {
+            if (ImageDropTargetAt(position) is { } target)
+                await FillImageDropTargetFromPhotoAsync(target, photo);
+            else
+                StatusText.Text = "Drop the photo on a template frame or a selected shape.";
+            e.Handled = true;
+            return;
+        }
+
         if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
         TabDropPlaceholder.Visibility = Visibility.Collapsed;
         CommitTextEdit();
@@ -4655,7 +4700,8 @@ public partial class MainWindow : Window
         if (images.Count > 0)
         {
             if (_tabs.Count == 0) OpenDroppedFiles(images);
-            else AddImagesToCanvas(images, e.GetPosition(Pasteboard));
+            else if (images.Count == 1 && TryFillImageDropTargetFromFile(images[0], position)) { }
+            else AddImagesToCanvas(images, position);
         }
 
         foreach (var f in files.Where(IsProjectFile))
@@ -6315,6 +6361,9 @@ public partial class MainWindow : Window
         ElementsCategoriesView.Visibility = Visibility.Visible;
         ElementsIconifyView.Visibility = Visibility.Collapsed;
         ElementsPhotosView.Visibility = Visibility.Collapsed;
+        ElementsTemplatesView.Visibility = Visibility.Collapsed;
+        TemplateTargetBar.Visibility = Visibility.Collapsed;
+        _pendingTemplate = null;
         IconifySearchBox.Text = string.Empty;
         PhotosSearchBox.Text = string.Empty;
 
@@ -7393,6 +7442,7 @@ public partial class MainWindow : Window
             RefreshImage();
             RefreshShadow();
             RefreshGlass();
+            RefreshGrain();
             RefreshText();
             RefreshTransparency();
             RefreshPhotoPanel();
@@ -8042,7 +8092,9 @@ public partial class MainWindow : Window
         try
         {
             var glass = GetSelectedGlass();
-            EffectsCard.Visibility = glass == null ? Visibility.Collapsed : Visibility.Visible;
+            EffectsCard.Visibility = glass == null && GetSelectedGrain() == null
+                ? Visibility.Collapsed
+                : Visibility.Visible;
             if (glass == null) return;
 
             GlassCheck.IsChecked = glass.Enabled;
@@ -8140,6 +8192,89 @@ public partial class MainWindow : Window
         if (_suppressInspector || GetSelectedGlass() is not { Enabled: true } glass) return;
         ArmInspectorUndo();
         glass.Noise = GlassNoise.Value;
+    }
+
+    // ---------- grain (shape/image effects) ----------
+
+    private GrainEffect? GetSelectedGrain()
+    {
+        if (_doc.SelectionCount != 1) return null;
+        return _doc.Selected switch
+        {
+            ShapeElement shape => shape.Grain,
+            ImageElement image => image.Grain,
+            _ => null,
+        };
+    }
+
+    private void RefreshGrain()
+    {
+        bool wasSuppressed = _suppressInspector;
+        _suppressInspector = true;
+        try
+        {
+            var grain = GetSelectedGrain();
+            if (grain == null)
+            {
+                GrainCheck.IsChecked = false;
+                GrainOptions.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            GrainCheck.IsChecked = grain.Enabled;
+            GrainOptions.Visibility = grain.Enabled ? Visibility.Visible : Visibility.Collapsed;
+            SetGrainStyleButtons(grain.Style);
+            GrainIntensity.SetValue(grain.Intensity);
+        }
+        finally
+        {
+            _suppressInspector = wasSuppressed;
+        }
+    }
+
+    private void SetGrainStyleButtons(GrainStyle style)
+    {
+        GrainFineBtn.IsChecked = style == GrainStyle.Fine;
+        GrainFilmBtn.IsChecked = style == GrainStyle.Film;
+        GrainCoarseBtn.IsChecked = style == GrainStyle.Coarse;
+    }
+
+    private void GrainCheck_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_suppressInspector || GetSelectedGrain() is not { } grain) return;
+        bool enabled = GrainCheck.IsChecked == true;
+        if (grain.Enabled == enabled) return;
+
+        ArmInspectorUndo();
+        grain.Enabled = enabled;
+        RefreshGrain();
+        StatusText.Text = enabled ? "Grain enabled." : "Grain disabled.";
+    }
+
+    private void GrainStyle_Click(object sender, RoutedEventArgs e)
+    {
+        if (_suppressInspector || GetSelectedGrain() is not { } grain) return;
+        if (sender is not ToggleButton { Tag: string tag }
+            || !Enum.TryParse<GrainStyle>(tag, out var style)) return;
+        if (!grain.Enabled) return;
+        if (grain.Style == style)
+        {
+            SetGrainStyleButtons(style);
+            return;
+        }
+
+        PushUndo();
+        _inspectorArmed = false;
+        grain.Style = style;
+        RefreshGrain();
+        StatusText.Text = $"Grain: {style}.";
+    }
+
+    private void GrainIntensity_ValueChanged(object? sender, EventArgs e)
+    {
+        if (_suppressInspector || GetSelectedGrain() is not { Enabled: true } grain) return;
+        ArmInspectorUndo();
+        grain.Intensity = GrainIntensity.Value;
     }
 
     /// <summary>Free-hand edit: switch the preset labels to Custom without re-applying a look.</summary>
@@ -9084,6 +9219,8 @@ public partial class MainWindow : Window
     private void CategoryIconify_Click(object sender, RoutedEventArgs e)
     {
         ElementsCategoriesView.Visibility = Visibility.Collapsed;
+        ElementsPhotosView.Visibility = Visibility.Collapsed;
+        ElementsTemplatesView.Visibility = Visibility.Collapsed;
         ElementsIconifyView.Visibility = Visibility.Visible;
         IconifySearchBox.Focus();
         if (IconifyItemsList.ItemsSource == null)
@@ -9351,6 +9488,11 @@ public partial class MainWindow : Window
     private CancellationTokenSource? _photosCts;
     private string _photosOrientation = "all";
     private DateTime _photosBlockedUntil = DateTime.MinValue;
+    private const string PhotoDragFormat = "YorteImpact.PhotoItem";
+    private Point _photoDragStart;
+    private PhotoItem? _photoDragItem;
+    private bool _photoDragArmed;
+    private bool _photoDragCompleted;
     private ObservableCollection<PhotoItem> _photoItems = new();
     private string _photosQuery = "";
     private int _photosPage;
@@ -9367,6 +9509,7 @@ public partial class MainWindow : Window
     {
         ElementsCategoriesView.Visibility = Visibility.Collapsed;
         ElementsIconifyView.Visibility = Visibility.Collapsed;
+        ElementsTemplatesView.Visibility = Visibility.Collapsed;
         ElementsPhotosView.Visibility = Visibility.Visible;
         PhotosSearchBox.Focus();
         // No automatic search: an empty query would burn API quota on the
@@ -9377,6 +9520,252 @@ public partial class MainWindow : Window
     {
         ElementsPhotosView.Visibility = Visibility.Collapsed;
         ElementsCategoriesView.Visibility = Visibility.Visible;
+    }
+
+    // =================================================================
+    // Elements: templates
+    // =================================================================
+
+    private void CategoryTemplates_Click(object sender, RoutedEventArgs e)
+    {
+        ElementsCategoriesView.Visibility = Visibility.Collapsed;
+        ElementsIconifyView.Visibility = Visibility.Collapsed;
+        ElementsPhotosView.Visibility = Visibility.Collapsed;
+        ElementsTemplatesView.Visibility = Visibility.Visible;
+
+        if (!_templateMarginsCustomized)
+        {
+            _suppressTemplatePanel = true;
+            TemplateMargin.SetValue(GuideOverlay.Margin);
+            TemplateGap.SetValue(GuideOverlay.Gutter);
+            _suppressTemplatePanel = false;
+        }
+
+        TemplateTargetBar.Visibility = Visibility.Collapsed;
+        _pendingTemplate = null;
+        RefreshTemplatePreviews();
+    }
+
+    private void TemplatesBack_Click(object sender, RoutedEventArgs e)
+    {
+        ElementsTemplatesView.Visibility = Visibility.Collapsed;
+        ElementsCategoriesView.Visibility = Visibility.Visible;
+        TemplateTargetBar.Visibility = Visibility.Collapsed;
+        _pendingTemplate = null;
+    }
+
+    private void RefreshTemplatePreviews()
+    {
+        if (TemplateSplitsList == null || TemplateCollagesList == null) return;
+        double margin = TemplateMargin?.Value ?? 0;
+        double gap = TemplateGap?.Value ?? 0;
+        double width = Math.Max(1, _doc.ArtboardWidth);
+        double height = Math.Max(1, _doc.ArtboardHeight);
+        foreach (var template in TemplateService.All)
+            template.Preview = TemplateService.CreatePreview(template, margin, gap, width, height);
+    }
+
+    private void TemplateMargin_ValueChanged(object? sender, EventArgs e)
+    {
+        if (_suppressTemplatePanel) return;
+        _templateMarginsCustomized = true;
+        RefreshTemplatePreviews();
+    }
+
+    private void TemplateGap_ValueChanged(object? sender, EventArgs e)
+    {
+        if (_suppressTemplatePanel) return;
+        _templateMarginsCustomized = true;
+        RefreshTemplatePreviews();
+    }
+
+    private void TemplateTile_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: LayoutTemplate template }) return;
+        _pendingTemplate = template;
+        bool hasSelection = _doc.SelectionCount > 0;
+        TemplateTargetLabel.Text = $"Apply “{template.Name}” to:";
+        TemplateTargetSelectionBtn.IsEnabled = hasSelection;
+        TemplateTargetSelectionBtn.Opacity = hasSelection ? 1.0 : 0.4;
+        TemplateTargetBar.Visibility = Visibility.Visible;
+    }
+
+    private void TemplateApplyArtboard_Click(object sender, RoutedEventArgs e) =>
+        ApplyPendingTemplate(false);
+
+    private void TemplateApplySelection_Click(object sender, RoutedEventArgs e) =>
+        ApplyPendingTemplate(true);
+
+    private void TemplateCancel_Click(object sender, RoutedEventArgs e)
+    {
+        _pendingTemplate = null;
+        TemplateTargetBar.Visibility = Visibility.Collapsed;
+    }
+
+    private void ApplyPendingTemplate(bool useSelection)
+    {
+        if (_pendingTemplate is not { } template) return;
+
+        Rect target = _doc.ArtboardRect;
+        if (useSelection)
+        {
+            if (GetSelectionBounds() is not { } bounds || bounds.Width < 2 || bounds.Height < 2)
+            {
+                StatusText.Text = "Select an object or area first, or apply the template to the artboard.";
+                return;
+            }
+            target = bounds;
+        }
+
+        if (target.Width < 2 || target.Height < 2) return;
+        var slots = TemplateService.BuildSlots(template, target,
+            TemplateMargin.Value, TemplateGap.Value);
+        if (slots.Count == 0) return;
+
+        PushUndo();
+        var created = new List<ShapeElement>(slots.Count);
+        foreach (var slot in slots)
+        {
+            var frame = new ShapeElement
+            {
+                X = Math.Round(slot.X),
+                Y = Math.Round(slot.Y),
+                Width = Math.Max(1, Math.Round(slot.Width)),
+                Height = Math.Max(1, Math.Round(slot.Height)),
+                Kind = ShapeKind.Rectangle,
+                CornerRadius = 0,
+                IsGradient = false,
+                FillColor1 = TemplateFrameFill,
+                StrokeColor = TemplateFrameStroke,
+                StrokeThickness = 1,
+                IsTemplateFrame = true,
+            };
+            _doc.Add(frame);
+            created.Add(frame);
+        }
+
+        _doc.SelectRange(created);
+        _pendingTemplate = null;
+        TemplateTargetBar.Visibility = Visibility.Collapsed;
+        RefreshInspector();
+        SelectionAdorner?.InvalidateVisual();
+        StatusText.Text = $"{created.Count} template frame{(created.Count == 1 ? "" : "s")} added. " +
+                          "Drop a photo on a frame, or select any shape and drop an image on it.";
+    }
+
+    private Rect? GetSelectionBounds()
+    {
+        if (_doc.SelectionCount == 0) return null;
+        Rect bounds = Rect.Empty;
+        foreach (var element in _doc.SelectedElements)
+            bounds.Union(element.Bounds);
+        return bounds.IsEmpty ? null : bounds;
+    }
+
+    private void FillShapeWithImage(ShapeElement shape, BitmapSource bitmap, string name)
+    {
+        PushUndo();
+        shape.FillImage = bitmap;
+        if (shape.IsTemplateFrame) shape.StrokeThickness = 0;
+        _doc.Select(shape);
+        RefreshInspector();
+        SelectionAdorner?.InvalidateVisual();
+        StatusText.Text = $"Placed '{name}' in the shape. Drop another image to replace it.";
+    }
+
+    private void ReplaceImageFromDrop(ImageElement image, BitmapSource bitmap, string name)
+    {
+        PushUndo();
+        image.SourcePath = null;
+        image.SetBitmap(bitmap, keepSize: true);
+        _doc.Select(image);
+        RefreshInspector();
+        SelectionAdorner?.InvalidateVisual();
+        StatusText.Text = $"Replaced the image with '{name}'.";
+    }
+
+    private void FillImageDropTarget(DesignElement target, BitmapSource bitmap, string name)
+    {
+        switch (target)
+        {
+            case ShapeElement shape:
+                FillShapeWithImage(shape, bitmap, name);
+                break;
+            case ImageElement image:
+                ReplaceImageFromDrop(image, bitmap, name);
+                break;
+        }
+    }
+
+    private DesignElement? ImageDropTargetAt(Point point)
+    {
+        // A selected shape or image is an explicit target: it wins even when
+        // another element overlaps the drop point.
+        foreach (var selected in _doc.SelectedElements)
+        {
+            if (selected is ShapeElement or ImageElement && selected.Bounds.Contains(point))
+                return selected;
+        }
+
+        return PickTopmost(point) is ShapeElement { IsTemplateFrame: true } frame
+            ? frame
+            : null;
+    }
+
+    private void ShowImageDropTarget(DesignElement? target)
+    {
+        if (target == null)
+        {
+            ImageDropTargetVisual.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        Canvas.SetLeft(ImageDropTargetVisual, target.X);
+        Canvas.SetTop(ImageDropTargetVisual, target.Y);
+        ImageDropTargetVisual.Width = Math.Max(1, target.Width);
+        ImageDropTargetVisual.Height = Math.Max(1, target.Height);
+        ImageDropTargetVisual.Visibility = Visibility.Visible;
+    }
+
+    private bool TryFillImageDropTargetFromFile(string file, Point position)
+    {
+        if (ImageDropTargetAt(position) is not { } target) return false;
+        try
+        {
+            var bitmap = new BitmapImage();
+            bitmap.BeginInit();
+            bitmap.UriSource = new Uri(file, UriKind.Absolute);
+            bitmap.CacheOption = BitmapCacheOption.OnLoad;
+            bitmap.EndInit();
+            bitmap.Freeze();
+            FillImageDropTarget(target, bitmap, System.IO.Path.GetFileName(file));
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private async Task FillImageDropTargetFromPhotoAsync(DesignElement target, PhotoItem item)
+    {
+        var doc = _doc;
+        PhotosLoadingBar.Visibility = Visibility.Visible;
+        try
+        {
+            var bitmap = await PixabayService.DownloadBestAsync(item);
+            if (bitmap == null) return;
+            if (!ReferenceEquals(doc, _doc) || !doc.Elements.Contains(target)) return;
+            FillImageDropTarget(target, bitmap, item.DisplayName);
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = "Could not download the photo: " + ex.Message;
+        }
+        finally
+        {
+            PhotosLoadingBar.Visibility = Visibility.Collapsed;
+        }
     }
 
     private void PhotosSearch_TextChanged(object sender, TextChangedEventArgs e)
@@ -9704,8 +10093,42 @@ public partial class MainWindow : Window
         LoadMorePhotosAsync();
     }
 
+    private void PhotosTile_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        _photoDragCompleted = false;
+        if (sender is FrameworkElement { Tag: PhotoItem item } source)
+        {
+            _photoDragItem = item;
+            _photoDragStart = e.GetPosition(source);
+            _photoDragArmed = true;
+        }
+        else
+        {
+            _photoDragArmed = false;
+        }
+    }
+
+    private void PhotosTile_PreviewMouseMove(object sender, MouseEventArgs e)
+    {
+        if (!_photoDragArmed || _photoDragItem is not { } item ||
+            e.LeftButton != MouseButtonState.Pressed ||
+            sender is not FrameworkElement source)
+            return;
+
+        var position = e.GetPosition(source);
+        if (Math.Abs(position.X - _photoDragStart.X) < SystemParameters.MinimumHorizontalDragDistance &&
+            Math.Abs(position.Y - _photoDragStart.Y) < SystemParameters.MinimumVerticalDragDistance)
+            return;
+
+        _photoDragArmed = false;
+        _photoDragItem = null;
+        _photoDragCompleted = true;
+        DragDrop.DoDragDrop(source, new DataObject(PhotoDragFormat, item), DragDropEffects.Copy);
+    }
+
     private async void PhotosTile_Click(object sender, RoutedEventArgs e)
     {
+        if (_photoDragCompleted) return;
         if (sender is not FrameworkElement fe || fe.Tag is not PhotoItem item) return;
         if (string.IsNullOrWhiteSpace(item.LargeUrl) && string.IsNullOrWhiteSpace(item.WebUrl)) return;
 

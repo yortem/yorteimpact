@@ -53,6 +53,18 @@ public class ShapeElement : DesignElement
     /// <summary>Optional transparent glass overlay; replaces the fill while enabled.</summary>
     public GlassEffect Glass { get; } = new();
 
+    /// <summary>Optional grain texture drawn over the fill and glass.</summary>
+    public GrainEffect Grain { get; } = new();
+
+    /// <summary>True for placeholder frames created from an Elements template.</summary>
+    public bool IsTemplateFrame
+    {
+        get => _isTemplateFrame;
+        set => Set(ref _isTemplateFrame, value);
+    }
+
+    private bool _isTemplateFrame;
+
     private readonly List<Point> _polygonPoints = new();
 
     private static readonly Point[] DefaultPolygon =
@@ -461,6 +473,7 @@ public class ShapeElement : DesignElement
         shape.IndividualCornerRadii = IndividualCornerRadii;
         shape.FillImage = FillImage;
         shape.Glass.CopyFrom(Glass);
+        shape.Grain.CopyFrom(Grain);
     }
 
     public override DesignElement Clone()
@@ -490,9 +503,11 @@ public class ShapeElement : DesignElement
             StrokeColor = StrokeColor, StrokeThickness = StrokeThickness,
             FillImage = FillImage,
             CustomPathData = CustomPathData,
+            IsTemplateFrame = IsTemplateFrame,
         };
         c.SetPolygonPoints(_polygonPoints);
         c.Glass.CopyFrom(Glass);
+        c.Grain.CopyFrom(Grain);
         return c;
     }
 }

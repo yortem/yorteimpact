@@ -79,7 +79,8 @@ public static class SliceCutService
         const double scale = 2.0; // crisp pixels regardless of view zoom
 
         // Render the shape exactly as the canvas template draws it, including
-        // the glass layers, so a cut keeps the pixels that were on screen.
+        // the glass and grain layers, so a cut keeps the pixels that were on
+        // screen.
         var visual = new Grid();
         visual.Children.Add(new System.Windows.Shapes.Path
         {
@@ -126,6 +127,18 @@ public static class SliceCutService
                 Stroke = el.Glass.RimBrush,
                 StrokeThickness = 1.2,
                 StrokeLineJoin = PenLineJoin.Round,
+                Stretch = Stretch.None,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Top,
+            });
+        }
+        if (el.Grain.IsEnabled)
+        {
+            visual.Children.Add(new System.Windows.Shapes.Path
+            {
+                Data = el.ShapeGeometry,
+                Fill = el.Grain.Brush,
+                Opacity = el.Grain.Opacity,
                 Stretch = Stretch.None,
                 HorizontalAlignment = HorizontalAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Top,
@@ -183,9 +196,9 @@ public static class SliceCutService
     }
 
     /// <summary>
-    /// Flatten a glass image to pixels before punching the slice. Erasing the
-    /// hidden source raster would leave the glass overlay showing the old
-    /// backdrop instead of removing what is visible on screen.
+    /// Flatten a glass or grain image to pixels before punching the slice.
+    /// Erasing the hidden source raster would leave the overlay showing over
+    /// the hole instead of removing what is visible on screen.
     /// </summary>
     public static ImageElement CutGlassImageFlat(ImageElement el, SliceRegion slice)
     {

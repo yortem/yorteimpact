@@ -94,6 +94,11 @@ public static class YorteProjectService
         public double GlassRim { get; set; } = 45;
         public double GlassGloss { get; set; } = 10;
         public double GlassNoise { get; set; } = 2;
+        // grain (shape or image)
+        public bool GrainEnabled { get; set; }
+        public string? GrainStyle { get; set; }
+        public double GrainIntensity { get; set; } = 35;
+        public bool TemplateFrame { get; set; }
         public string? LinePattern { get; set; }
         public string? LineStartCap { get; set; }
         public string? LineEndCap { get; set; }
@@ -228,6 +233,10 @@ public static class YorteProjectService
                 dto.GlassRim = s.Glass.Rim;
                 dto.GlassGloss = s.Glass.Gloss;
                 dto.GlassNoise = s.Glass.Noise;
+                dto.GrainEnabled = s.Grain.Enabled;
+                dto.GrainStyle = s.Grain.Style.ToString();
+                dto.GrainIntensity = s.Grain.Intensity;
+                dto.TemplateFrame = s.IsTemplateFrame;
                 if (s.FillImage is BitmapSource fillBmp)
                     dto.FillImageBase64 = Convert.ToBase64String(EncodePng(fillBmp));
                 if (s.Kind == ShapeKind.Polygon)
@@ -262,6 +271,9 @@ public static class YorteProjectService
                 dto.GlassRim = im.Glass.Rim;
                 dto.GlassGloss = im.Glass.Gloss;
                 dto.GlassNoise = im.Glass.Noise;
+                dto.GrainEnabled = im.Grain.Enabled;
+                dto.GrainStyle = im.Grain.Style.ToString();
+                dto.GrainIntensity = im.Grain.Intensity;
                 if (im.Source is BitmapSource bmp)
                     dto.ImageBase64 = Convert.ToBase64String(EncodePng(bmp));
                 if (!im.Adjustments.IsDefault)
@@ -394,6 +406,8 @@ public static class YorteProjectService
             }
             if (el is ImageElement fitted)
                 fitted.FitMode = ParseImageFit(dto.ImageFit);
+            if (el is ShapeElement shapeElement)
+                shapeElement.IsTemplateFrame = dto.TemplateFrame;
             if (el is ShapeElement shp && dto.PolygonPoints is { Count: >= 3 })
                 shp.SetPolygonPoints(dto.PolygonPoints.Select(p => new Point(p.X, p.Y)));
             if (el is ShapeElement filled && !string.IsNullOrEmpty(dto.FillImageBase64))
@@ -408,6 +422,13 @@ public static class YorteProjectService
                 _ => null,
             };
             if (glass != null) ApplyGlass(dto, glass);
+            GrainEffect? grain = el switch
+            {
+                ShapeElement shape => shape.Grain,
+                ImageElement imageEl => imageEl.Grain,
+                _ => null,
+            };
+            if (grain != null) ApplyGrain(dto, grain);
             if (el is TextElement tx) tx.EnableAnchoring();
             doc.Elements.Add(el);
         }
@@ -425,6 +446,14 @@ public static class YorteProjectService
         glass.Rim = dto.GlassRim;
         glass.Gloss = dto.GlassGloss;
         glass.Noise = dto.GlassNoise;
+    }
+
+    private static void ApplyGrain(ElementDto dto, GrainEffect grain)
+    {
+        grain.Enabled = dto.GrainEnabled;
+        if (Enum.TryParse<GrainStyle>(dto.GrainStyle, out var style))
+            grain.Style = style;
+        grain.Intensity = dto.GrainIntensity;
     }
 
     private static ImageElement? LoadImage(ElementDto dto)
@@ -539,6 +568,15 @@ public static class YorteProjectService
                 _ => null,
             };
             if (childGlass != null) ApplyGlass(childDto, childGlass);
+            GrainEffect? childGrain = child switch
+            {
+                ShapeElement childShape => childShape.Grain,
+                ImageElement childImage => childImage.Grain,
+                _ => null,
+            };
+            if (childGrain != null) ApplyGrain(childDto, childGrain);
+            if (child is ShapeElement childShapeElement)
+                childShapeElement.IsTemplateFrame = childDto.TemplateFrame;
             if (child != null) group.Children.Add(child);
         }
         if (group.Children.Count == 0) return null;
