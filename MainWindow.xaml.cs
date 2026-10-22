@@ -10455,12 +10455,19 @@ public partial class MainWindow : Window
             return;
         }
 
-        var dlg = new StitchDialog(_settings.Stitch, CaptureCanvasPngBytes) { Owner = this };
+        var dlg = new StitchDialog(_settings.Stitch, CaptureCanvasPngBytes, HasCanvasContent)
+        {
+            Owner = this,
+        };
         dlg.Completed += result => PlaceStitchScreens(result);
         dlg.Closed += (_, _) => _stitchDialog = null;
         _stitchDialog = dlg;
         dlg.Show();
     }
+
+    /// <summary>True when the canvas holds something worth sending to Stitch.</summary>
+    private bool HasCanvasContent() =>
+        _doc.Elements.Any(e => !e.IsBackgroundLayer);
 
     /// <summary>Full resolution PNG of the artboard — the mockup sent back to Stitch.</summary>
     private byte[]? CaptureCanvasPngBytes()
@@ -10523,7 +10530,7 @@ public partial class MainWindow : Window
 
         PushUndo();
 
-        if (result.IsFix) ReplaceStitchImage(tab, bitmaps[0], result.ClearNotes);
+        if (result.IsRedesign) ApplyRedesign(tab, bitmaps[0], result.KeepCanvas);
         else AddStitchImages(tab, bitmaps);
 
         _doc.NormalizeZ();
@@ -10532,8 +10539,8 @@ public partial class MainWindow : Window
         RefreshActiveTabMeta();
         _settings.Save();
 
-        StatusText.Text = result.IsFix
-            ? "Stitch updated the screen — your notes were sent with it."
+        StatusText.Text = result.IsRedesign
+            ? "Stitch redesigned the canvas — your sketch was sent as the mockup."
             : total > bitmaps.Count
                 ? $"Stitch returned {total} screens — the first {bitmaps.Count} are on the canvas."
                 : $"Stitch placed {bitmaps.Count} screen{(bitmaps.Count == 1 ? "" : "s")} on the canvas.";
@@ -10575,35 +10582,37 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>Swaps the tracked screenshot for the new one and drops the notes.</summary>
-    private void ReplaceStitchImage(EditorTab tab, BitmapSource bmp, bool clearNotes)
+    /// <summary>
+    /// Puts the redesigned screen on the canvas. The sketch that was uploaded
+    /// is replaced by the new screen unless the user asked to keep it.
+    /// </summary>
+    private void ApplyRedesign(EditorTab tab, BitmapSource bmp, bool keepCanvas)
     {
-        if (clearNotes)
+        var art = _doc.ArtboardRect;
+
+        if (!keepCanvas)
         {
-            var notes = _doc.Elements
-                .Where(e => !e.IsBackgroundLayer
-                            && e != tab.StitchImage
-                            && !tab.StitchBaseIds.Contains(e.Id))
-                .ToList();
-            foreach (DesignElement note in notes) _doc.RemoveElement(note);
+            var old = _doc.Elements.Where(e => !e.IsBackgroundLayer).ToList();
+            foreach (DesignElement element in old) _doc.RemoveElement(element);
         }
 
-        if (tab.StitchImage is { } tracked && _doc.Elements.Contains(tracked))
+        var image = new ImageElement();
+        image.SetBitmap(bmp);
+
+        // A screen that is bigger than the canvas is scaled down to fit.
+        if (image.Width > art.Width || image.Height > art.Height)
         {
-            tracked.SetBitmap(bmp);
-            _doc.Select(tracked);
-        }
-        else
-        {
-            var image = new ImageElement();
-            image.SetBitmap(bmp);
-            image.X = _doc.ArtboardRect.Left;
-            image.Y = _doc.ArtboardRect.Top;
-            _doc.Add(image);
-            _doc.Select(image);
-            tab.StitchImage = image;
+            double scale = Math.Min(art.Width / image.Width, art.Height / image.Height);
+            image.Width = Math.Max(1, image.Width * scale);
+            image.Height = Math.Max(1, image.Height * scale);
         }
 
+        image.X = art.Left;
+        image.Y = art.Top;
+        _doc.Add(image);
+        _doc.Select(image);
+
+        tab.StitchImage = image;
         tab.StitchBaseIds.Clear();
         foreach (DesignElement element in _doc.Elements)
         {

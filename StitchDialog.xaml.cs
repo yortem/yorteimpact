@@ -8,26 +8,31 @@ namespace YorteImpact;
 public sealed class StitchDialogResult
 {
     public List<StitchScreen> Screens { get; init; } = new();
-    public bool IsFix { get; init; }
-    public bool ClearNotes { get; init; }
+
+    /// <summary>True when the canvas was sent as a mockup and the screen replaces it.</summary>
+    public bool IsRedesign { get; init; }
+
+    /// <summary>Keep the current canvas and place the new screen next to it.</summary>
+    public bool KeepCanvas { get; init; }
 }
 
 /// <summary>
-/// Sends a prompt to Stitch and hands the returned screenshot to the window.
-/// The dialog stays open, so the canvas can be marked up while it is visible:
-/// generate, draw notes on the screenshot, then send the annotated canvas back.
+/// One prompt, one button. The canvas is sent as a mockup whenever it holds
+/// something, so a rough sketch plus a prompt becomes a real design; an empty
+/// canvas means the prompt alone. The flow stays visible in a hint line.
 /// </summary>
 public partial class StitchDialog : Window
 {
     private readonly StitchSettings _settings;
     private readonly Func<byte[]?> _captureCanvas;
+    private readonly Func<bool> _hasCanvasContent;
     private CancellationTokenSource? _cancellation;
     private bool _busy;
 
     /// <summary>Raised when Stitch answered; the window places the screens on the canvas.</summary>
     public event Action<StitchDialogResult>? Completed;
 
-    public StitchDialog(StitchSettings settings, Func<byte[]?> captureCanvas)
+    public StitchDialog(StitchSettings settings, Func<byte[]?> captureCanvas, Func<bool> hasCanvasContent)
     {
         InitializeComponent();
         SourceInitialized += (_, _) => DarkTitleBar.Apply(this);
@@ -35,10 +40,13 @@ public partial class StitchDialog : Window
         _settings = settings;
         _settings.Normalize();
         _captureCanvas = captureCanvas;
+        _hasCanvasContent = hasCanvasContent;
 
         DeviceDesktop.IsChecked = _settings.DeviceType == "DESKTOP";
         DeviceMobile.IsChecked = _settings.DeviceType == "MOBILE";
         DeviceTablet.IsChecked = _settings.DeviceType == "TABLET";
+
+        UpdateModeHint();
     }
 
     private string DeviceType =>
@@ -46,7 +54,25 @@ public partial class StitchDialog : Window
         : DeviceTablet.IsChecked == true ? "TABLET"
         : "DESKTOP";
 
-    private async void Generate_Click(object sender, RoutedEventArgs e)
+    /// <summary>True when the canvas is sent to Stitch together with the prompt.</summary>
+    private bool UsesCanvas => !IgnoreCanvasCheck.IsChecked == true && _hasCanvasContent();
+
+    private void UpdateModeHint()
+    {
+        if (IgnoreCanvasCheck.IsChecked == true)
+        {
+            ModeHintText.Text = "The canvas is ignored — Stitch creates the screen from the prompt only.";
+            return;
+        }
+
+        ModeHintText.Text = _hasCanvasContent()
+            ? "Your canvas is sent as a mockup — Stitch redesigns it following the prompt."
+            : "The canvas is empty — Stitch creates the screen from the prompt only.";
+    }
+
+    private void IgnoreCanvasCheck_Changed(object sender, RoutedEventArgs e) => UpdateModeHint();
+
+    private async void Send_Click(object sender, RoutedEventArgs e)
     {
         string prompt = PromptBox.Text.Trim();
         if (prompt.Length == 0)
@@ -55,13 +81,42 @@ public partial class StitchDialog : Window
             return;
         }
 
+        bool withCanvas = UsesCanvas;
+        byte[]? png = withCanvas ? _captureCanvas() : null;
+        if (withCanvas && (png == null || png.Length == 0))
+        {
+            StatusText.Text = "The canvas could not be captured. Try again.";
+            return;
+        }
+
         await RunAsync(async (service, ct) =>
         {
             _settings.DeviceType = DeviceType;
-            List<StitchScreen> screens = await service.GenerateAsync(prompt, ct);
-            if (screens.Count == 0) throw new StitchException("Stitch did not return a screen.");
-            Completed?.Invoke(new StitchDialogResult { Screens = screens });
-            StatusText.Text = "The screenshot is on the canvas — mark it up and send it back.";
+
+            if (!withCanvas)
+            {
+                List<StitchScreen> generated = await service.GenerateAsync(prompt, ct);
+                if (generated.Count == 0) throw new StitchException("Stitch did not return a screen.");
+                Completed?.Invoke(new StitchDialogResult { Screens = generated });
+                StatusText.Text = "The new screen is on the canvas.";
+                return;
+            }
+
+            // The sketch goes up as a mockup; editing it is what turns the
+            // rough layout into a real design.
+            List<StitchScreen> uploaded = await service.UploadMockupAsync(png!, "YorteImpact mockup", ct);
+            if (uploaded.Count == 0) throw new StitchException("Stitch did not accept the canvas.");
+
+            List<StitchScreen> edited = await service.EditAsync(prompt, ct);
+            if (edited.Count > 0) uploaded = edited;
+
+            Completed?.Invoke(new StitchDialogResult
+            {
+                Screens = uploaded,
+                IsRedesign = true,
+                KeepCanvas = KeepCanvasCheck.IsChecked == true,
+            });
+            StatusText.Text = "Stitch redesigned the canvas.";
         });
     }
 
@@ -83,55 +138,6 @@ public partial class StitchDialog : Window
         });
     }
 
-    private async void Upload_Click(object sender, RoutedEventArgs e)
-    {
-        string instruction = InstructionBox.Text.Trim();
-        byte[]? png = _captureCanvas();
-        if (png == null || png.Length == 0)
-        {
-            StatusText.Text = "The canvas could not be captured. Try again.";
-            return;
-        }
-
-        await RunAsync(async (service, ct) =>
-        {
-            List<StitchScreen> uploaded;
-            bool edited = false;
-            string note = "";
-
-            try
-            {
-                uploaded = await service.UploadMockupAsync(png, "YorteImpact mockup", ct);
-            }
-            catch (StitchException)
-            {
-                // No upload tool on the server: fall back to a text-only edit
-                // of the last screen.
-                if (instruction.Length == 0) throw;
-                uploaded = await service.EditAsync(instruction, ct);
-                edited = true;
-                note = " — Stitch has no upload tool, so the instruction went as text only.";
-            }
-
-            StitchScreen? screen = uploaded.FirstOrDefault(s => s.Id.Length > 0);
-            if (screen == null) throw new StitchException("Stitch did not return a screen.");
-
-            if (!edited && instruction.Length > 0)
-            {
-                List<StitchScreen> fixedScreens = await service.EditAsync(instruction, ct);
-                if (fixedScreens.Count > 0) uploaded = fixedScreens;
-            }
-
-            Completed?.Invoke(new StitchDialogResult
-            {
-                Screens = uploaded,
-                IsFix = true,
-                ClearNotes = ClearNotesCheck.IsChecked == true,
-            });
-            StatusText.Text = "Stitch sent back a new screenshot." + note;
-        });
-    }
-
     /// <summary>Runs one Stitch call with a busy state and a readable error.</summary>
     private async Task RunAsync(Func<StitchService, CancellationToken, Task> action)
     {
@@ -143,7 +149,7 @@ public partial class StitchDialog : Window
         }
 
         _busy = true;
-        SetBusy(true, "Stitch עובד… זה יכול לקחת עד דקה.");
+        SetBusy(true, "Stitch is working… this can take up to a minute.");
 
         _cancellation = new CancellationTokenSource();
         CancellationToken token = _cancellation.Token;
@@ -179,7 +185,6 @@ public partial class StitchDialog : Window
         BusyBar.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         GenerateBtn.IsEnabled = !busy;
         VariantsBtn.IsEnabled = !busy;
-        UploadBtn.IsEnabled = !busy;
         if (message != null) StatusText.Text = message;
     }
 

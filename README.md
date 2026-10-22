@@ -271,21 +271,21 @@ without pasteboard chrome, selection handles or slice markers.
 
 ### Stitch
 
-**Stitch** in the top bar opens a small panel that generates screens with
-Stitch and brings the screenshot back to the canvas as one image at its
-original size.
+**Stitch** in the top bar opens a small panel with one prompt and one button.
+The canvas joins in automatically: when it holds a sketch, the sketch is sent
+to Stitch as a mockup and the prompt tells it how to redesign it; when the
+canvas is empty, the prompt alone creates the screen. A line under the device
+buttons always states which of the two will happen, and **Ignore my canvas**
+switches to the prompt-only path.
 
-- **Generate** — sends the prompt to Stitch and places the returned screenshot
-  on the canvas.
+- **Send to Stitch** — creates the screen and places the returned screenshot on
+  the canvas, one image at its original size. A redesign replaces the sketch
+  that was sent; **Keep my canvas next to the new screen** leaves it in place.
 - **3 variants** — creates three alternative versions of the last screen and
   places them next to each other.
-- **Upload and fix** — uploads the current canvas as a mockup, sends your
-  instruction with it and replaces the screenshot with the new result.
 
 The panel stays open, so the loop is: generate, mark the screenshot up on the
-canvas (circle, arrow, text), send it back. Notes drawn after the screenshot
-was placed are removed when the new screenshot arrives — uncheck **Clear my
-notes after sending** to keep them.
+canvas, send it back with a new prompt.
 
 Add the Stitch API key in **Settings → Integrations**; it is encrypted with
 DPAPI like the other keys. An optional **Design system id** (`assets/…`) makes
