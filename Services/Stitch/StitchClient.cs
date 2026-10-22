@@ -12,6 +12,9 @@ public sealed class StitchException : Exception
 {
     public StitchException(string message) : base(message) { }
     public StitchException(string message, Exception inner) : base(message, inner) { }
+
+    /// <summary>True when the request ran out of time — the server may still be working.</summary>
+    public bool IsTimeout { get; init; }
 }
 
 /// <summary>
@@ -143,6 +146,60 @@ public sealed class StitchClient
         }
     }
 
+    /// <summary>
+    /// POST to the REST API (same host, /v1 prefix). Used for endpoints that
+    /// have no MCP tool, such as uploading a mockup as a new screen.
+    /// </summary>
+    public async Task<JsonNode?> PostRestAsync(string path, JsonObject body, CancellationToken ct)
+    {
+        string root = _endpoint.EndsWith("/mcp", StringComparison.OrdinalIgnoreCase)
+            ? _endpoint[..^4]
+            : _endpoint;
+        string url = root.TrimEnd('/') + "/v1/" + path.TrimStart('/');
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, url)
+        {
+            Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"),
+        };
+        request.Headers.TryAddWithoutValidation("x-goog-api-key", _apiKey);
+
+        HttpResponseMessage response;
+        try
+        {
+            response = await Http.SendAsync(request, ct);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new StitchException("The Stitch request timed out.") { IsTimeout = true };
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new StitchException("Could not reach Stitch. Check your internet connection.", ex);
+        }
+
+        using (response)
+        {
+            string text = await response.Content.ReadAsStringAsync(ct);
+            if (!response.IsSuccessStatusCode)
+            {
+                string detail = ExtractErrorDetail(text);
+                throw new StitchException(
+                    $"Stitch returned HTTP {(int)response.StatusCode}."
+                    + (detail.Length > 0 ? " " + detail : ""));
+            }
+
+            if (string.IsNullOrWhiteSpace(text)) return null;
+            try
+            {
+                return JsonNode.Parse(text);
+            }
+            catch (JsonException ex)
+            {
+                throw new StitchException("Malformed answer from Stitch.", ex);
+            }
+        }
+    }
+
     // ---------------- protocol ----------------
 
     private async Task EnsureInitializedAsync(CancellationToken ct)
@@ -211,7 +268,7 @@ public sealed class StitchClient
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            throw new StitchException("The Stitch request timed out.");
+            throw new StitchException("The Stitch request timed out.") { IsTimeout = true };
         }
         catch (HttpRequestException ex)
         {

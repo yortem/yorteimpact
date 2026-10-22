@@ -288,7 +288,9 @@ was placed are removed when the new screenshot arrives — uncheck **Clear my
 notes after sending** to keep them.
 
 Add the Stitch API key in **Settings → Integrations**; it is encrypted with
-DPAPI like the other keys. Generation can take up to a minute.
+DPAPI like the other keys. An optional **Design system id** (`assets/…`) makes
+every screen follow one brand. Generation can take up to a minute, and one
+request can return several screens — the first three are placed on the canvas.
 
 ## Canvas objects
 

@@ -10494,9 +10494,12 @@ public partial class MainWindow : Window
 
         var service = new StitchService(_settings.Stitch);
         var bitmaps = new List<BitmapSource>();
+        int total = 0;
         foreach (StitchScreen screen in result.Screens)
         {
             if (screen.ImageUrl == null) continue;
+            total++;
+            if (bitmaps.Count >= 3) continue; // a generation can return many screens
             try
             {
                 byte[] bytes = await service.DownloadAsync(screen.ImageUrl, CancellationToken.None);
@@ -10531,7 +10534,9 @@ public partial class MainWindow : Window
 
         StatusText.Text = result.IsFix
             ? "Stitch updated the screen — your notes were sent with it."
-            : $"Stitch placed {bitmaps.Count} screen{(bitmaps.Count == 1 ? "" : "s")} on the canvas.";
+            : total > bitmaps.Count
+                ? $"Stitch returned {total} screens — the first {bitmaps.Count} are on the canvas."
+                : $"Stitch placed {bitmaps.Count} screen{(bitmaps.Count == 1 ? "" : "s")} on the canvas.";
     }
 
     /// <summary>Adds the returned screenshots next to the previous one.</summary>

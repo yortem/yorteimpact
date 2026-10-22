@@ -18,6 +18,9 @@ public sealed class StitchSettings
     /// <summary>Optional model id; empty lets the server pick.</summary>
     public string ModelId { get; set; } = "";
 
+    /// <summary>Optional design system asset id ("assets/123").</summary>
+    public string DesignSystemId { get; set; } = "";
+
     /// <summary>Project the generated screens belong to; created on first use.</summary>
     public string ProjectId { get; set; } = "";
 
@@ -37,10 +40,22 @@ public sealed class StitchSettings
     {
         if (string.IsNullOrWhiteSpace(BaseUrl)) BaseUrl = DefaultBaseUrl;
         string device = (DeviceType ?? "").Trim().ToUpperInvariant();
-        DeviceType = device is "MOBILE" or "TABLET" or "DESKTOP" ? device : "DESKTOP";
-        ModelId = (ModelId ?? "").Trim();
-        ProjectId = (ProjectId ?? "").Trim();
-        ScreenId = (ScreenId ?? "").Trim();
+        DeviceType = device is "MOBILE" or "TABLET" or "DESKTOP" or "AGNOSTIC" ? device : "DESKTOP";
+        ModelId = (ModelId ?? "").Trim().ToUpperInvariant();
+        DesignSystemId = (DesignSystemId ?? "").Trim();
+        ProjectId = StripProjectPrefix((ProjectId ?? "").Trim());
+        ScreenId = StripScreenPrefix((ScreenId ?? "").Trim());
+    }
+
+    private static string StripProjectPrefix(string value) =>
+        value.StartsWith("projects/", StringComparison.Ordinal) ? value["projects/".Length..] : value;
+
+    private static string StripScreenPrefix(string value)
+    {
+        const string marker = "/screens/";
+        int index = value.IndexOf(marker, StringComparison.Ordinal);
+        if (index < 0) return value;
+        return value[(index + marker.Length)..];
     }
 
     public StitchSettings Clone() => new()
@@ -49,6 +64,7 @@ public sealed class StitchSettings
         BaseUrl = BaseUrl,
         DeviceType = DeviceType,
         ModelId = ModelId,
+        DesignSystemId = DesignSystemId,
         ProjectId = ProjectId,
         ScreenId = ScreenId,
     };

@@ -224,6 +224,10 @@
             <PasswordBox x:Name="StitchKeyBox" FontSize="12" Background="#05080E" Foreground="#E6EEF6"
                          BorderBrush="#223248" BorderThickness="1" Padding="10,8"
                          CaretBrush="{StaticResource Accent}" Margin="0,0,0,10"/>
+            <TextBlock Text="Design system id (optional)" FontSize="10" Foreground="{StaticResource Muted}" Margin="1,0,0,5"/>
+            <TextBox x:Name="StitchDesignSystemBox" FontSize="12" Background="#05080E" Foreground="#E6EEF6"
+                     BorderBrush="#223248" BorderThickness="1" Padding="10,8"
+                     CaretBrush="{StaticResource Accent}" Margin="0,0,0,10"/>
             <StackPanel Orientation="Horizontal">
               <Button x:Name="StitchTestBtn" Content="Test connection" Padding="12,7"
                       Background="#223248" Foreground="White" BorderThickness="1"

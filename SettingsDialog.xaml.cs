@@ -45,6 +45,7 @@ public partial class SettingsDialog : Window
         stitch.Normalize();
         StitchBaseUrlBox.Text = stitch.BaseUrl;
         StitchKeyBox.Password = stitch.ApiKey;
+        StitchDesignSystemBox.Text = stitch.DesignSystemId;
 
         if (showIntegrations) IntegrationsTab_Click(this, new RoutedEventArgs());
     }
@@ -183,6 +184,7 @@ public partial class SettingsDialog : Window
             ApiKey = StitchKeyBox.Password,
             DeviceType = current.DeviceType,
             ModelId = current.ModelId,
+            DesignSystemId = StitchDesignSystemBox.Text.Trim(),
             ProjectId = current.ProjectId,
             ScreenId = current.ScreenId,
         };

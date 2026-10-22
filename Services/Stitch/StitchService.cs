@@ -3,24 +3,33 @@ using System.Text.Json.Nodes;
 
 namespace YorteImpact.Services.Stitch;
 
-/// <summary>One screen returned by Stitch.</summary>
-public sealed record StitchScreen(string Id, string? Title, string? ImageUrl, string? HtmlUrl, string? ProjectId);
+/// <summary>
+/// One screen returned by Stitch. <see cref="Id"/> is the bare screen id (the
+/// last segment of the resource name), <see cref="ResourceName"/> is the full
+/// "projects/{project}/screens/{screen}" path the API expects.
+/// </summary>
+public sealed record StitchScreen(
+    string Id,
+    string ResourceName,
+    string? Title,
+    string? ImageUrl,
+    string? HtmlUrl,
+    string? ProjectId);
 
 /// <summary>
 /// High level calls against the Stitch tools: generate a screen, create
-/// variants, edit a screen and upload a mockup. The tool answers are parsed
-/// defensively — the payload shape is walked for screens, screenshot links and
-/// HTML links instead of relying on one fixed schema.
+/// variants, edit a screen and upload a mockup.
+///
+/// The API contract:
+/// - project id: bare id, without the "projects/" prefix.
+/// - screen id: bare id, without the "screens/" prefix.
+/// - get_screen takes the full resource name as "name".
+/// - a screen carries "htmlCode.downloadUrl" and "screenshot.downloadUrl".
+/// - generating returns many screens in one answer, inside outputComponents.
+/// - uploading a mockup is a REST call, not a tool: screens:batchCreate.
 /// </summary>
 public sealed class StitchService
 {
-    private static readonly string[] UploadToolNames =
-    {
-        "upload_image",
-        "upload_image_to_project",
-        "upload",
-    };
-
     private readonly StitchClient _client;
     private readonly StitchSettings _settings;
 
@@ -38,6 +47,7 @@ public sealed class StitchService
     public async Task<List<StitchScreen>> GenerateAsync(string prompt, CancellationToken ct)
     {
         string projectId = await EnsureProjectAsync(ct);
+        var before = await SafeListScreenIdsAsync(projectId, ct);
 
         var args = new JsonObject
         {
@@ -46,9 +56,26 @@ public sealed class StitchService
             ["deviceType"] = _settings.DeviceType,
         };
         if (_settings.ModelId.Length > 0) args["modelId"] = _settings.ModelId;
+        if (_settings.DesignSystemId.Length > 0) args["designSystem"] = _settings.DesignSystemId;
 
-        JsonNode? payload = await CallAsync("screen.generate", args, ct);
-        List<StitchScreen> screens = await ResolveScreensAsync(payload, projectId, ct);
+        JsonNode? payload;
+        try
+        {
+            payload = await CallAsync("screen.generate", args, ct);
+        }
+        catch (StitchException ex) when (ex.IsTimeout)
+        {
+            // The server keeps working after a timeout — poll for the new screen.
+            List<StitchScreen> fresh = await PollForNewScreensAsync(projectId, before, ct);
+            if (fresh.Count > 0)
+            {
+                Remember(fresh, projectId);
+                return fresh;
+            }
+            throw;
+        }
+
+        List<StitchScreen> screens = ExtractScreens(payload, projectId);
         Remember(screens, projectId);
         return screens;
     }
@@ -74,7 +101,7 @@ public sealed class StitchService
         };
 
         JsonNode? payload = await CallAsync("screen.variants", args, ct);
-        List<StitchScreen> screens = await ResolveScreensAsync(payload, projectId, ct);
+        List<StitchScreen> screens = ExtractScreens(payload, projectId);
         Remember(screens, projectId);
         return screens;
     }
@@ -95,35 +122,60 @@ public sealed class StitchService
         };
 
         JsonNode? payload = await CallAsync("screen.edit", args, ct);
-        List<StitchScreen> screens = await ResolveScreensAsync(payload, projectId, ct);
+        List<StitchScreen> screens = ExtractScreens(payload, projectId);
         Remember(screens, projectId);
         return screens;
     }
 
     /// <summary>
-    /// Upload a mockup (the annotated canvas) as a new screen. Returns the
-    /// created screen, or null when the server exposes no upload tool.
+    /// Upload the annotated canvas as a new screen. This is a REST call
+    /// (screens:batchCreate) — the MCP server has no upload tool.
     /// </summary>
     public async Task<List<StitchScreen>> UploadMockupAsync(byte[] png, string title, CancellationToken ct)
     {
         if (png.Length == 0) throw new StitchException("There is no image to upload.");
 
         string projectId = await EnsureProjectAsync(ct);
-        string base64 = Convert.ToBase64String(png);
 
-        var args = new JsonObject
+        var body = new JsonObject
         {
-            ["projectId"] = projectId,
-            ["title"] = title,
-            ["fileName"] = "canvas.png",
-            ["mimeType"] = "image/png",
-            ["imageBase64"] = base64,
+            ["parent"] = "projects/" + projectId,
+            ["requests"] = new JsonArray(new JsonObject
+            {
+                ["screen"] = new JsonObject
+                {
+                    ["screenType"] = "IMAGE",
+                    ["isCreatedByClient"] = true,
+                    ["title"] = title,
+                    ["screenshot"] = new JsonObject
+                    {
+                        ["fileContentBase64"] = Convert.ToBase64String(png),
+                        ["mimeType"] = "image/png",
+                    },
+                },
+            }),
+            ["createScreenInstances"] = true,
         };
 
-        JsonNode? payload = await CallAsync("image.upload", args, ct);
-        List<StitchScreen> screens = await ResolveScreensAsync(payload, projectId, ct);
+        JsonNode? payload = await _client.PostRestAsync(
+            $"projects/{projectId}/screens:batchCreate", body, ct);
+
+        List<StitchScreen> screens = ExtractScreens(payload, projectId);
+        if (screens.Count == 0)
+        {
+            // The response may carry the screen under results[].screen.
+            screens = ExtractScreens(payload?["results"], projectId);
+        }
         Remember(screens, projectId);
         return screens;
+    }
+
+    /// <summary>All screens of a project.</summary>
+    public async Task<List<StitchScreen>> ListScreensAsync(string projectId, CancellationToken ct)
+    {
+        var args = new JsonObject { ["projectId"] = projectId };
+        JsonNode? payload = await CallAsync("screen.list", args, ct);
+        return ExtractScreens(payload, projectId);
     }
 
     /// <summary>Download the screenshot of a screen.</summary>
@@ -134,6 +186,52 @@ public sealed class StitchService
         if (!response.IsSuccessStatusCode)
             throw new StitchException("The Stitch screenshot could not be downloaded.");
         return await response.Content.ReadAsByteArrayAsync(ct);
+    }
+
+    // ---------------- project ----------------
+
+    private async Task<string> EnsureProjectAsync(CancellationToken ct)
+    {
+        if (_settings.ProjectId.Length > 0) return _settings.ProjectId;
+
+        var args = new JsonObject { ["title"] = "YorteImpact" };
+        JsonNode? payload = await CallAsync("project.create", args, ct);
+
+        // The answer is { "name": "projects/123", "title": ... }.
+        string? name = FindFirstString(payload, "name") ?? FindFirstString(payload, "projectId");
+        string id = StripProjectPrefix(name ?? "");
+        if (id.Length == 0)
+            throw new StitchException("Stitch returned no project id.");
+
+        _settings.ProjectId = id;
+        return id;
+    }
+
+    private async Task<HashSet<string>> SafeListScreenIdsAsync(string projectId, CancellationToken ct)
+    {
+        try
+        {
+            List<StitchScreen> screens = await ListScreensAsync(projectId, ct);
+            return new HashSet<string>(screens.Select(s => s.Id), StringComparer.Ordinal);
+        }
+        catch (StitchException)
+        {
+            return new HashSet<string>(StringComparer.Ordinal);
+        }
+    }
+
+    /// <summary>After a timeout the server may still be working — poll for new screens.</summary>
+    private async Task<List<StitchScreen>> PollForNewScreensAsync(
+        string projectId, HashSet<string> before, CancellationToken ct)
+    {
+        for (int attempt = 0; attempt < 10; attempt++)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(30), ct);
+            List<StitchScreen> screens = await ListScreensAsync(projectId, ct);
+            List<StitchScreen> fresh = screens.Where(s => !before.Contains(s.Id)).ToList();
+            if (fresh.Count > 0) return fresh;
+        }
+        return new List<StitchScreen>();
     }
 
     // ---------------- tool resolution ----------------
@@ -156,6 +254,48 @@ public sealed class StitchService
             // The server may expect snake_case argument names.
             return await _client.CallToolAsync(tool, ToSnakeCase(adapted), ct);
         }
+    }
+
+    private async Task<string> ResolveToolAsync(string kind, CancellationToken ct)
+    {
+        IReadOnlyList<string> tools = await _client.GetToolsAsync(ct);
+
+        string[] preferred = kind switch
+        {
+            "project.create" => new[] { "create_project" },
+            "screen.generate" => new[] { "generate_screen_from_text" },
+            "screen.edit" => new[] { "edit_screens" },
+            "screen.variants" => new[] { "generate_variants" },
+            "screen.get" => new[] { "get_screen" },
+            "screen.list" => new[] { "list_screens" },
+            _ => Array.Empty<string>(),
+        };
+
+        foreach (string name in preferred)
+        {
+            foreach (string tool in tools)
+            {
+                if (string.Equals(tool, name, StringComparison.OrdinalIgnoreCase)) return tool;
+            }
+        }
+
+        string? match = kind switch
+        {
+            "project.create" => Match(tools, t => Has(t, "project") && (Has(t, "create") || Has(t, "new"))),
+            "screen.generate" => Match(tools, t => Has(t, "screen") && Has(t, "generate")),
+            "screen.edit" => Match(tools, t => Has(t, "screen") && Has(t, "edit")),
+            "screen.variants" => Match(tools, t => Has(t, "variant")),
+            "screen.get" => Match(tools, t => Has(t, "screen") && Has(t, "get")
+                                          && !Has(t, "image") && !Has(t, "html") && !Has(t, "code")),
+            "screen.list" => Match(tools, t => Has(t, "screen") && Has(t, "list")),
+            _ => null,
+        };
+
+        if (match != null) return match;
+
+        throw new StitchException(
+            $"Stitch has no tool for {kind}. Available: "
+            + (tools.Count == 0 ? "none" : string.Join(", ", tools)));
     }
 
     /// <summary>Renames arguments to the names the tool schema declares.</summary>
@@ -184,49 +324,6 @@ public sealed class StitchService
             result[key] = pair.Value?.DeepClone();
         }
         return result;
-    }
-
-    private async Task<string> ResolveToolAsync(string kind, CancellationToken ct)
-    {
-        IReadOnlyList<string> tools = await _client.GetToolsAsync(ct);
-
-        string[] preferred = kind switch
-        {
-            "project.create" => new[] { "create_project" },
-            "screen.generate" => new[] { "generate_screen_from_text" },
-            "screen.edit" => new[] { "edit_screens" },
-            "screen.variants" => new[] { "generate_variants" },
-            "screen.get" => new[] { "get_screen" },
-            "image.upload" => new[] { "upload_image", "upload_image_to_project", "upload" },
-            _ => Array.Empty<string>(),
-        };
-
-        foreach (string name in preferred)
-        {
-            foreach (string tool in tools)
-            {
-                if (string.Equals(tool, name, StringComparison.OrdinalIgnoreCase)) return tool;
-            }
-        }
-
-        string? match = kind switch
-        {
-            "project.create" => Match(tools, t => Has(t, "project") && (Has(t, "create") || Has(t, "new"))),
-            "screen.generate" => Match(tools, t => Has(t, "screen") && Has(t, "generate")),
-            "screen.edit" => Match(tools, t => Has(t, "screen") && Has(t, "edit")),
-            "screen.variants" => Match(tools, t => Has(t, "variant")),
-            "screen.get" => Match(tools, t => Has(t, "screen") && Has(t, "get")
-                                          && !Has(t, "image") && !Has(t, "html") && !Has(t, "code")),
-            "image.upload" => Match(tools, t => Has(t, "upload")
-                                          || (Has(t, "image") && (Has(t, "create") || Has(t, "add")))),
-            _ => null,
-        };
-
-        if (match != null) return match;
-
-        throw new StitchException(
-            $"Stitch has no tool for {kind}. Available: "
-            + (tools.Count == 0 ? "none" : string.Join(", ", tools)));
     }
 
     /// <summary>Shortest matching tool name wins, so a specific name beats a general one.</summary>
@@ -266,8 +363,7 @@ public sealed class StitchService
         var result = new JsonObject();
         foreach (KeyValuePair<string, JsonNode?> pair in args)
         {
-            string key = ToSnakeCase(pair.Key);
-            result[key] = pair.Value?.DeepClone();
+            result[ToSnakeCase(pair.Key)] = pair.Value?.DeepClone();
         }
         return result;
     }
@@ -291,75 +387,12 @@ public sealed class StitchService
         return sb.ToString();
     }
 
-    // ---------------- project ----------------
-
-    private async Task<string> EnsureProjectAsync(CancellationToken ct)
-    {
-        if (_settings.ProjectId.Length > 0) return _settings.ProjectId;
-
-        var args = new JsonObject
-        {
-            ["title"] = "YorteImpact",
-        };
-        JsonNode? payload = await CallAsync("project.create", args, ct);
-
-        string? id = FindFirstString(payload, "id") ?? FindFirstString(payload, "name");
-        if (string.IsNullOrEmpty(id))
-        {
-            // The name is often the full resource path ("projects/123").
-            id = FindProjectName(payload);
-        }
-        if (string.IsNullOrEmpty(id))
-            throw new StitchException("Stitch returned no project id.");
-
-        _settings.ProjectId = id!;
-        return id!;
-    }
-
     // ---------------- payload parsing ----------------
 
-    private async Task<List<StitchScreen>> ResolveScreensAsync(
-        JsonNode? payload, string projectId, CancellationToken ct)
-    {
-        List<StitchScreen> screens = ExtractScreens(payload, projectId);
-
-        // Some answers only carry the screen id; the screenshot then has to be
-        // fetched with a second call.
-        var resolved = new List<StitchScreen>();
-        foreach (StitchScreen screen in screens)
-        {
-            if (screen.ImageUrl != null)
-            {
-                resolved.Add(screen);
-                continue;
-            }
-
-            string? url = await TryFetchScreenImageAsync(screen, projectId, ct);
-            resolved.Add(url != null ? screen with { ImageUrl = url } : screen);
-        }
-
-        return resolved;
-    }
-
-    private async Task<string?> TryFetchScreenImageAsync(StitchScreen screen, string projectId, CancellationToken ct)
-    {
-        try
-        {
-            var args = new JsonObject
-            {
-                ["projectId"] = projectId,
-                ["screenId"] = screen.Id,
-            };
-            JsonNode? payload = await CallAsync("screen.get", args, ct);
-            return FindImageUrl(payload) ?? FindImageUrlInScreens(ExtractScreens(payload, projectId));
-        }
-        catch (StitchException)
-        {
-            return null;
-        }
-    }
-
-    /// <summary>Walk the answer and collect every screen-like object.</summary>
+    /// <summary>
+    /// Collect every screen in the answer. A screen is an object with a
+    /// resource name plus a screenshot or an HTML download link.
+    /// </summary>
     internal static List<StitchScreen> ExtractScreens(JsonNode? node, string? projectId)
     {
         var results = new List<StitchScreen>();
@@ -375,18 +408,19 @@ public sealed class StitchService
         {
             case JsonObject obj:
             {
-                string? id = Text(obj, "id") ?? Text(obj, "name");
-                string? image = FindImageUrl(obj);
-                string? html = FindHtmlUrl(obj);
+                string? resource = Text(obj, "name") ?? Text(obj, "resourceName");
+                string? image = ScreenshotUrl(obj);
+                string? html = HtmlUrl(obj);
 
-                if (id != null && (image != null || html != null) && seen.Add(id))
+                if (resource != null && (image != null || html != null) && seen.Add(resource))
                 {
                     results.Add(new StitchScreen(
-                        id,
+                        ScreenIdOf(resource),
+                        resource,
                         Text(obj, "title"),
                         image,
                         html,
-                        projectId ?? ProjectOf(id)));
+                        projectId ?? ProjectOf(resource)));
                 }
 
                 foreach (KeyValuePair<string, JsonNode?> child in obj)
@@ -401,114 +435,43 @@ public sealed class StitchService
         }
     }
 
-    /// <summary>The most screenshot-like link inside the answer.</summary>
-    internal static string? FindImageUrl(JsonNode? node)
+    /// <summary>The screenshot link of a screen ("screenshot.downloadUrl").</summary>
+    private static string? ScreenshotUrl(JsonObject screen)
     {
-        string? best = null;
-        int bestScore = 0;
+        if (screen["screenshot"] is JsonObject shot
+            && Text(shot, "downloadUrl") is { } direct)
+            return direct;
 
-        void Visit(JsonNode? current, string? key)
+        foreach (KeyValuePair<string, JsonNode?> child in screen)
         {
-            switch (current)
-            {
-                case JsonObject obj:
-                    foreach (KeyValuePair<string, JsonNode?> child in obj)
-                        Visit(child.Value, child.Key);
-                    break;
-
-                case JsonArray array:
-                    foreach (JsonNode? item in array)
-                        Visit(item, key);
-                    break;
-
-                case JsonValue value when value.TryGetValue<string>(out string? text):
-                    if (!text.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return;
-
-                    int score = 0;
-                    if (key != null
-                        && (key.Contains("image", StringComparison.OrdinalIgnoreCase)
-                            || key.Contains("screenshot", StringComparison.OrdinalIgnoreCase)))
-                    {
-                        score = 3;
-                    }
-                    else if (key != null
-                             && (key.Contains("thumb", StringComparison.OrdinalIgnoreCase)
-                                 || key.Contains("preview", StringComparison.OrdinalIgnoreCase)))
-                    {
-                        score = 1;
-                    }
-                    else if (text.EndsWith(".png", StringComparison.OrdinalIgnoreCase)
-                             || text.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase)
-                             || text.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase)
-                             || text.EndsWith(".webp", StringComparison.OrdinalIgnoreCase))
-                    {
-                        score = 2;
-                    }
-
-                    if (score > bestScore)
-                    {
-                        bestScore = score;
-                        best = text;
-                    }
-                    break;
-            }
-        }
-
-        Visit(node, null);
-        return best;
-    }
-
-    private static string? FindImageUrlInScreens(IEnumerable<StitchScreen> screens)
-    {
-        foreach (StitchScreen screen in screens)
-        {
-            if (screen.ImageUrl != null) return screen.ImageUrl;
+            if (!child.Key.Contains("screenshot", StringComparison.OrdinalIgnoreCase)
+                && !child.Key.Contains("image", StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (child.Value is JsonObject inner
+                && Text(inner, "downloadUrl") is { } url)
+                return url;
+            if (child.Value is JsonValue value && value.TryGetValue<string>(out string? link)
+                && link.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                return link;
         }
         return null;
     }
 
-    private static string? FindHtmlUrl(JsonNode? node)
+    /// <summary>The HTML link of a screen ("htmlCode.downloadUrl").</summary>
+    private static string? HtmlUrl(JsonObject screen)
     {
-        string? found = null;
+        if (screen["htmlCode"] is JsonObject code
+            && Text(code, "downloadUrl") is { } direct)
+            return direct;
 
-        void Visit(JsonNode? current, string? key)
+        foreach (KeyValuePair<string, JsonNode?> child in screen)
         {
-            switch (current)
-            {
-                case JsonObject obj:
-                    if (obj["htmlCode"] is JsonObject htmlCode
-                        && Text(htmlCode, "downloadUrl") is { } download)
-                    {
-                        found = download;
-                        return;
-                    }
-                    foreach (KeyValuePair<string, JsonNode?> child in obj)
-                    {
-                        Visit(child.Value, child.Key);
-                        if (found != null) return;
-                    }
-                    break;
-
-                case JsonArray array:
-                    foreach (JsonNode? item in array)
-                    {
-                        Visit(item, key);
-                        if (found != null) return;
-                    }
-                    break;
-
-                case JsonValue value when value.TryGetValue<string>(out string? text):
-                    if (key != null && key.Contains("html", StringComparison.OrdinalIgnoreCase)
-                        && text.StartsWith("http", StringComparison.OrdinalIgnoreCase))
-                    {
-                        found = text;
-                    }
-                    break;
-            }
+            if (!child.Key.Contains("html", StringComparison.OrdinalIgnoreCase)) continue;
+            if (child.Value is JsonObject inner
+                && Text(inner, "downloadUrl") is { } url)
+                return url;
         }
-
-        Visit(node, null);
-        return found;
+        return null;
     }
 
     private static string? FindFirstString(JsonNode? node, string key)
@@ -533,47 +496,28 @@ public sealed class StitchService
         return null;
     }
 
-    private static string? FindProjectName(JsonNode? node)
-    {
-        switch (node)
-        {
-            case JsonObject obj:
-                if (Text(obj, "name") is { } name && name.StartsWith("projects/", StringComparison.Ordinal))
-                    return name;
-                foreach (KeyValuePair<string, JsonNode?> child in obj)
-                {
-                    if (FindProjectName(child.Value) is { } nested) return nested;
-                }
-                break;
-
-            case JsonArray array:
-                foreach (JsonNode? item in array)
-                {
-                    if (FindProjectName(item) is { } nested) return nested;
-                }
-                break;
-        }
-        return null;
-    }
-
     private static string? Text(JsonObject node, string name) =>
         node.TryGetPropertyValue(name, out JsonNode? value) && value is JsonValue jsonValue
             && jsonValue.TryGetValue<string>(out string? text) ? text : null;
 
-    private static string? ProjectOf(string screenId)
-    {
-        int slash = screenId.IndexOf('/');
-        if (slash <= 0) return null;
+    /// <summary>The bare project id out of "projects/{id}".</summary>
+    private static string StripProjectPrefix(string name) =>
+        name.StartsWith("projects/", StringComparison.Ordinal) ? name["projects/".Length..] : name;
 
-        int second = screenId.IndexOf('/', slash + 1);
-        if (second < 0) return screenId[..slash];
-        return screenId[..second];
+    /// <summary>The bare screen id out of "projects/{p}/screens/{s}".</summary>
+    private static string ScreenIdOf(string resourceName)
+    {
+        int slash = resourceName.LastIndexOf('/');
+        return slash >= 0 && slash < resourceName.Length - 1 ? resourceName[(slash + 1)..] : resourceName;
     }
 
-    private static bool LooksLikeUnknownTool(string message) =>
-        message.Contains("unknown tool", StringComparison.OrdinalIgnoreCase)
-        || message.Contains("not found", StringComparison.OrdinalIgnoreCase)
-        || message.Contains("404", StringComparison.OrdinalIgnoreCase);
+    private static string? ProjectOf(string resourceName)
+    {
+        const string marker = "/screens/";
+        int index = resourceName.IndexOf(marker, StringComparison.Ordinal);
+        if (index <= 0) return null;
+        return StripProjectPrefix(resourceName[..index]);
+    }
 
     private void Remember(List<StitchScreen> screens, string projectId)
     {
