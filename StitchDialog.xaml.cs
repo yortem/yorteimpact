@@ -119,8 +119,8 @@ public partial class StitchDialog : Window
         if (ModeHintText == null || ProjectText == null || IgnoreCanvasCheck == null) return;
 
         string what = UploadMode == StitchUploadMode.Design
-            ? "Stitch rebuilds the canvas as a real design (HTML you can use)."
-            : "Stitch treats the canvas as a picture and restyles the picture.";
+            ? "Stitch rebuilds the canvas as a real screen (HTML you can use)."
+            : "Stitch builds one banner-like composition around your picture — the picture itself is not redrawn.";
 
         string where = IgnoreCanvasCheck.IsChecked == true
             ? "The canvas is ignored — the screen comes from the prompt alone."
@@ -129,9 +129,10 @@ public partial class StitchDialog : Window
                 : "The canvas is empty — nothing is sent.";
 
         ModeHintText.Text = what + " " + where;
-        ProjectText.Text = _projectId.Length > 0
-            ? $"Stitch project: {_projectTitle} (existing)"
-            : $"Stitch project: {_projectTitle} (created on first use)";
+        ProjectText.Text = (_projectId.Length > 0
+                ? $"Stitch project: {_projectTitle} (existing)"
+                : $"Stitch project: {_projectTitle} (created on first use)")
+            + "  ·  Device decides the size: Desktop is wide, Mobile is narrow.";
     }
 
     private void Mode_Changed(object sender, RoutedEventArgs e)
@@ -166,6 +167,18 @@ public partial class StitchDialog : Window
         // The language choice is part of the request, not a separate step.
         string request = prompt + "\n\n" + LanguageInstruction(Language);
 
+        // The mode shapes the request: a picture becomes one composition, a
+        // design becomes a screen.
+        if (withCanvas)
+        {
+            string shape = UploadMode == StitchUploadMode.Design
+                ? "Rebuild the given canvas as a real screen (an HTML design)."
+                : "Create ONE visual composition — a banner or a poster — that uses the given picture "
+                  + "as its main visual. Do not build a multi-section web page and do not add "
+                  + "navigation, footer or a long scrolling layout.";
+            request = shape + "\n\n" + request;
+        }
+
         await RunAsync(async (service, ct) =>
         {
             _settings.DeviceType = DeviceType;
@@ -178,6 +191,7 @@ public partial class StitchDialog : Window
                 Completed?.Invoke(new StitchDialogResult
                 {
                     Screens = generated,
+                    KeepCanvas = KeepCanvasCheck.IsChecked == true,
                     ProjectId = service.ProjectId,
                     ScreenId = service.ScreenId,
                 });

@@ -10563,7 +10563,7 @@ public partial class MainWindow : Window
         double beforeHeight = _doc.ArtboardHeight;
 
         if (result.IsRedesign) ApplyRedesign(tab, bitmaps[0], result.KeepCanvas);
-        else AddStitchImages(tab, bitmaps);
+        else AddStitchImages(tab, bitmaps, result.KeepCanvas);
 
         _doc.NormalizeZ();
         OnSelectionChanged();
@@ -10586,13 +10586,14 @@ public partial class MainWindow : Window
                 : $"Stitch placed {bitmaps.Count} screen{(bitmaps.Count == 1 ? "" : "s")} on the canvas.";
     }
 
-    /// <summary>Adds the returned screenshots next to the previous one.</summary>
-    private void AddStitchImages(EditorTab tab, List<BitmapSource> bitmaps)
+    /// <summary>Adds the returned screenshots; the first one becomes the canvas.</summary>
+    private void AddStitchImages(EditorTab tab, List<BitmapSource> bitmaps, bool keepCanvas)
     {
-        // An empty canvas takes the size of the new screen, so it shows up
-        // full size instead of in a corner.
-        if (!_doc.Elements.Any(e => !e.IsBackgroundLayer))
+        // The new screen takes over the canvas, so it shows up full size.
+        if (!keepCanvas)
         {
+            var old = _doc.Elements.Where(e => !e.IsBackgroundLayer).ToList();
+            foreach (DesignElement element in old) _doc.RemoveElement(element);
             _doc.ResizeCanvas(bitmaps[0].PixelWidth, bitmaps[0].PixelHeight);
         }
 
@@ -10610,6 +10611,16 @@ public partial class MainWindow : Window
         {
             var image = new ImageElement();
             image.SetBitmap(bmp); // one canvas unit per image pixel
+
+            // Next to existing content the picture keeps its own size; as the
+            // only content it fills the canvas.
+            if (image.Width > art.Width || image.Height > art.Height)
+            {
+                double scale = Math.Min(art.Width / image.Width, art.Height / image.Height);
+                image.Width = Math.Max(1, image.Width * scale);
+                image.Height = Math.Max(1, image.Height * scale);
+            }
+
             image.X = cursorX;
             image.Y = cursorY;
             _doc.Add(image);
