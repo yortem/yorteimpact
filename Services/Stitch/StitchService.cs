@@ -87,16 +87,19 @@ public sealed class StitchService
         {
             payload = await CallAsync("screen.generate", args, ct);
         }
-        catch (StitchException ex) when (ex.IsTimeout)
+        catch (StitchException ex) when (ex.IsTimeout || ex.IsServiceUnavailable)
         {
-            // The server keeps working after a timeout — poll for the new screen.
+            // The server keeps working after a timeout or a busy answer — poll
+            // for the new screen instead of failing.
             List<StitchScreen> fresh = await PollForNewScreensAsync(projectId, before, ct);
             if (fresh.Count > 0)
             {
                 Remember(fresh, projectId);
                 return fresh;
             }
-            throw;
+            throw new StitchException(
+                "Stitch did not answer in time. The screen may still appear in your Stitch project.",
+                ex) { IsTimeout = ex.IsTimeout, IsServiceUnavailable = ex.IsServiceUnavailable };
         }
 
         List<StitchScreen> screens = ExtractScreens(payload, projectId);
@@ -139,6 +142,7 @@ public sealed class StitchService
             throw new StitchException("Generate a screen before sending a fix instruction.");
 
         string projectId = await EnsureProjectAsync(ct);
+        var before = await SafeListScreenIdsAsync(projectId, ct);
 
         var args = new JsonObject
         {
@@ -147,7 +151,24 @@ public sealed class StitchService
             ["prompt"] = prompt,
         };
 
-        JsonNode? payload = await CallAsync("screen.edit", args, ct);
+        JsonNode? payload;
+        try
+        {
+            payload = await CallAsync("screen.edit", args, ct);
+        }
+        catch (StitchException ex) when (ex.IsTimeout || ex.IsServiceUnavailable)
+        {
+            List<StitchScreen> fresh = await PollForNewScreensAsync(projectId, before, ct);
+            if (fresh.Count > 0)
+            {
+                Remember(fresh, projectId);
+                return fresh;
+            }
+            throw new StitchException(
+                "Stitch did not answer in time. The screen may still appear in your Stitch project.",
+                ex) { IsTimeout = ex.IsTimeout, IsServiceUnavailable = ex.IsServiceUnavailable };
+        }
+
         List<StitchScreen> screens = ExtractScreens(payload, projectId);
         await FillMissingImagesAsync(screens, projectId, ct);
         Remember(screens, projectId);
@@ -202,8 +223,19 @@ public sealed class StitchService
             ["createScreenInstances"] = true,
         };
 
-        JsonNode? payload = await _client.PostRestAsync(
-            $"projects/{projectId}/screens:batchCreate", body, ct);
+        JsonNode? payload;
+        try
+        {
+            payload = await _client.PostRestAsync(
+                $"projects/{projectId}/screens:batchCreate", body, ct);
+        }
+        catch (StitchException ex) when (ex.IsServiceUnavailable)
+        {
+            // A busy service usually clears in seconds — one more try.
+            await Task.Delay(TimeSpan.FromSeconds(15), ct);
+            payload = await _client.PostRestAsync(
+                $"projects/{projectId}/screens:batchCreate", body, ct);
+        }
 
         List<StitchScreen> screens = ExtractScreens(payload, projectId);
         if (screens.Count == 0)

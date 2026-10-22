@@ -307,6 +307,10 @@ DPAPI like the other keys. An optional **Design system id** (`assets/…`) makes
 every screen follow one brand. A redesign takes a few minutes, and one
 request can return several screens — the first three are placed on the canvas.
 
+Stitch sometimes answers that the service is busy. The app then waits and
+looks for the screen that was created in the meantime, so a busy answer does
+not throw the work away.
+
 ## Canvas objects
 
 ### Shapes

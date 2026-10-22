@@ -15,6 +15,9 @@ public sealed class StitchException : Exception
 
     /// <summary>True when the request ran out of time — the server may still be working.</summary>
     public bool IsTimeout { get; init; }
+
+    /// <summary>True when Stitch answered "the service is currently unavailable".</summary>
+    public bool IsServiceUnavailable { get; init; }
 }
 
 /// <summary>
@@ -186,6 +189,22 @@ public sealed class StitchClient
             if (!response.IsSuccessStatusCode)
             {
                 string detail = ExtractErrorDetail(text);
+                if (response.StatusCode == HttpStatusCode.ServiceUnavailable)
+                {
+                    throw new StitchException(
+                        "Stitch is busy right now (503)."
+                        + (detail.Length > 0 ? " " + detail : ""))
+                    {
+                        IsServiceUnavailable = true,
+                    };
+                }
+                if (response.StatusCode == HttpStatusCode.Unauthorized
+                    && detail.Contains("API keys are not supported", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new StitchException(
+                        "Stitch refused the upload because this endpoint needs an OAuth token, "
+                        + "not an API key. Generate a screen from a prompt instead.");
+                }
                 throw new StitchException(
                     $"Stitch returned HTTP {(int)response.StatusCode}."
                     + (detail.Length > 0 ? " " + detail : ""));
@@ -400,13 +419,19 @@ public sealed class StitchClient
                 "Stitch rate limit reached (429). Try again in a moment.",
             HttpStatusCode.BadRequest =>
                 "Stitch rejected the request (400). Check the prompt and the parameters.",
+            HttpStatusCode.ServiceUnavailable =>
+                "Stitch is busy right now (503). The work may still be running — give it a moment.",
             _ => (int)status >= 500
                 ? "Temporary Stitch error (" + (int)status + "). Try again later."
                 : "Stitch returned an error (" + (int)status + ").",
         };
 
         if (detail.Length > 0) message += " " + detail;
-        return new StitchException(message);
+        return new StitchException(message)
+        {
+            IsServiceUnavailable = status == HttpStatusCode.ServiceUnavailable
+                                   || detail.Contains("CURRENTLY UNAVAILABLE", StringComparison.OrdinalIgnoreCase),
+        };
     }
 
     private static string ExtractErrorDetail(string body)
