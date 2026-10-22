@@ -283,8 +283,10 @@ switches to the prompt-only path.
   new screen, so the picture fills it; **Keep my canvas next to the new
   screen** leaves the old size and content alone.
 - **What should come back** — **Design** rebuilds the canvas as a real screen
-  (HTML you can use); **Picture** sends the canvas as an image and restyles the
-  picture itself.
+  (HTML you can use); **Picture** asks Stitch for one wide banner around the
+  picture — the picture itself is not redrawn. Stitch always answers with a
+  design and a picture of it, so a banner comes back as a one-section design.
+  Keep the device on **Desktop** for a wide result.
 - **Language** — **English**, **עברית** or **No text**. The choice is added to
   the prompt; Hebrew also asks for right-to-left text, a `dir="rtl"` document
   and logical CSS properties, and **No text** asks for a layout without any

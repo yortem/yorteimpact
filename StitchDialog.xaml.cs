@@ -120,7 +120,7 @@ public partial class StitchDialog : Window
 
         string what = UploadMode == StitchUploadMode.Design
             ? "Stitch rebuilds the canvas as a real screen (HTML you can use)."
-            : "Stitch builds one banner-like composition around your picture — the picture itself is not redrawn.";
+            : "Stitch builds one wide banner around your picture — the picture itself is not redrawn.";
 
         string where = IgnoreCanvasCheck.IsChecked == true
             ? "The canvas is ignored — the screen comes from the prompt alone."
@@ -132,7 +132,7 @@ public partial class StitchDialog : Window
         ProjectText.Text = (_projectId.Length > 0
                 ? $"Stitch project: {_projectTitle} (existing)"
                 : $"Stitch project: {_projectTitle} (created on first use)")
-            + "  ·  Device decides the size: Desktop is wide, Mobile is narrow.";
+            + "  ·  A banner comes out wide — keep the device on Desktop.";
     }
 
     private void Mode_Changed(object sender, RoutedEventArgs e)
@@ -167,15 +167,16 @@ public partial class StitchDialog : Window
         // The language choice is part of the request, not a separate step.
         string request = prompt + "\n\n" + LanguageInstruction(Language);
 
-        // The mode shapes the request: a picture becomes one composition, a
-        // design becomes a screen.
+        // The mode shapes the request: a picture becomes one wide composition,
+        // a design becomes a screen.
         if (withCanvas)
         {
             string shape = UploadMode == StitchUploadMode.Design
                 ? "Rebuild the given canvas as a real screen (an HTML design)."
-                : "Create ONE visual composition — a banner or a poster — that uses the given picture "
-                  + "as its main visual. Do not build a multi-section web page and do not add "
-                  + "navigation, footer or a long scrolling layout.";
+                : "Create ONE wide landscape banner composition (16:9) that uses the given picture "
+                  + "as its main visual. Keep it to a single hero-style section: no navigation bar, "
+                  + "no footer, no extra sections, no long scrolling page. Keep the picture "
+                  + "recognizable, uncropped and in its original colors.";
             request = shape + "\n\n" + request;
         }
 
