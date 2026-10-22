@@ -38,6 +38,7 @@ public static class YorteProjectService
         public string? Primary { get; set; } // project primary color (#RRGGBB)
         public string? CanvasColor { get; set; } // canvas paper color (#RRGGBB)
         public bool CanvasTransparent { get; set; } // true = no background (exports transparent)
+        public string? StitchProjectId { get; set; } // Stitch project holding the screens of this project
         public List<ElementDto> Elements { get; set; } = new();
     }
 
@@ -181,10 +182,11 @@ public static class YorteProjectService
         return file;
     }
 
-    public static void Save(DesignDocument doc, string path, string? primaryHex = null)
+    public static void Save(DesignDocument doc, string path, string? primaryHex = null, string? stitchProjectId = null)
     {
         var file = Capture(doc);
         file.Primary = primaryHex;
+        file.StitchProjectId = stitchProjectId;
 
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path)) ?? ".");
         File.WriteAllText(path, JsonSerializer.Serialize(file, JsonOptions));

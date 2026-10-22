@@ -114,6 +114,18 @@
           <RadioButton x:Name="DeviceTablet" GroupName="Device" Content="Tablet"
                        Style="{StaticResource DeviceChip}"/>
         </StackPanel>
+        <TextBlock Text="WHAT SHOULD COME BACK" FontSize="10" FontWeight="Bold"
+                   Foreground="{StaticResource Muted}" Margin="0,0,0,6"/>
+        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+          <RadioButton x:Name="ModeDesign" GroupName="Result" Content="Design"
+                       Style="{StaticResource DeviceChip}" IsChecked="True"
+                       Checked="Mode_Changed" Unchecked="Mode_Changed"
+                       ToolTip="Stitch rebuilds the canvas as a real screen — HTML you can use"/>
+          <RadioButton x:Name="ModeImage" GroupName="Result" Content="Picture"
+                       Style="{StaticResource DeviceChip}"
+                       Checked="Mode_Changed" Unchecked="Mode_Changed"
+                       ToolTip="Stitch treats the canvas as a picture and restyles the picture"/>
+        </StackPanel>
         <TextBlock x:Name="ModeHintText" FontSize="11" Foreground="{StaticResource Muted}"
                    Margin="0,0,0,10" TextWrapping="Wrap"/>
         <CheckBox x:Name="IgnoreCanvasCheck" Content="Ignore my canvas — start from the prompt only"
@@ -138,7 +150,9 @@
     <ProgressBar x:Name="BusyBar" Height="3" Margin="0,14,0,0" IsIndeterminate="True"
                  Visibility="Collapsed" Background="#1A2636" Foreground="{StaticResource Accent}"
                  BorderThickness="0"/>
-    <TextBlock x:Name="StatusText" FontSize="11.5" Foreground="#B9C8D8" Margin="2,10,0,0"
+    <TextBlock x:Name="ProjectText" FontSize="10.5" Foreground="{StaticResource Muted}" Margin="2,10,0,0"
+               TextWrapping="Wrap"/>
+    <TextBlock x:Name="StatusText" FontSize="11.5" Foreground="#B9C8D8" Margin="2,4,0,0"
                TextWrapping="Wrap"/>
 
     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">

@@ -185,8 +185,6 @@ public partial class SettingsDialog : Window
             DeviceType = current.DeviceType,
             ModelId = current.ModelId,
             DesignSystemId = StitchDesignSystemBox.Text.Trim(),
-            ProjectId = current.ProjectId,
-            ScreenId = current.ScreenId,
         };
         stitch.Normalize();
         return stitch;

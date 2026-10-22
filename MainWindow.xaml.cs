@@ -76,6 +76,12 @@ public partial class MainWindow : Window
 
         /// <summary>Elements that existed when the Stitch screenshot was placed (notes are the rest).</summary>
         public HashSet<Guid> StitchBaseIds { get; } = new();
+
+        /// <summary>Stitch project that holds the screens of this project.</summary>
+        public string StitchProjectId { get; set; } = "";
+
+        /// <summary>The last Stitch screen of that project.</summary>
+        public string StitchScreenId { get; set; } = "";
     }
 
     private sealed class BrushPresetItem
@@ -4420,7 +4426,7 @@ public partial class MainWindow : Window
     {
         path = System.IO.Path.GetFullPath(path);
         var file = YorteProjectService.Load(path);
-        var tab = new EditorTab { ProjectPath = path, Zoom = 0 };
+        var tab = new EditorTab { ProjectPath = path, Zoom = 0, StitchProjectId = file.StitchProjectId ?? "" };
         YorteProjectService.ApplyTo(file, tab.Document);
         if (TryParseColor(file.Primary, out var prim)) tab.PrimaryColor = prim;
         return tab;
@@ -4643,7 +4649,8 @@ public partial class MainWindow : Window
                 return;
             }
 
-            YorteProjectService.Save(_doc, path, ToHex(_primaryColor));
+            YorteProjectService.Save(_doc, path, ToHex(_primaryColor),
+                _activeTab >= 0 && _activeTab < _tabs.Count ? _tabs[_activeTab].StitchProjectId : null);
             _projectPath = path;
             if (_activeTab >= 0 && _activeTab < _tabs.Count)
             {
@@ -10455,7 +10462,14 @@ public partial class MainWindow : Window
             return;
         }
 
-        var dlg = new StitchDialog(_settings.Stitch, CaptureCanvasPngBytes, HasCanvasContent)
+        var tab = _tabs[_activeTab];
+        var dlg = new StitchDialog(
+            _settings.Stitch,
+            CaptureCanvasPngBytes,
+            HasCanvasContent,
+            tab.StitchProjectId,
+            tab.Document.DocumentName,
+            tab.StitchScreenId)
         {
             Owner = this,
         };
@@ -10498,6 +10512,17 @@ public partial class MainWindow : Window
     {
         if (_activeTab < 0 || _activeTab >= _tabs.Count) return;
         var tab = _tabs[_activeTab];
+
+        if (result.ProjectId.Length > 0 && result.ProjectId != tab.StitchProjectId)
+        {
+            tab.StitchProjectId = result.ProjectId;
+            tab.IsDirty = true;
+        }
+        if (result.ScreenId.Length > 0 && result.ScreenId != tab.StitchScreenId)
+        {
+            tab.StitchScreenId = result.ScreenId;
+            tab.IsDirty = true;
+        }
 
         var service = new StitchService(_settings.Stitch);
         var bitmaps = new List<BitmapSource>();

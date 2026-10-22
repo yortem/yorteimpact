@@ -3,6 +3,16 @@ using System.Text.Json.Nodes;
 
 namespace YorteImpact.Services.Stitch;
 
+/// <summary>What a screen should become when the canvas is sent to Stitch.</summary>
+public enum StitchUploadMode
+{
+    /// <summary>The canvas is a picture — the edit restyles the picture itself.</summary>
+    Image,
+
+    /// <summary>The canvas becomes a design — the edit rebuilds it as a real screen.</summary>
+    Design,
+}
+
 /// <summary>
 /// One screen returned by Stitch. <see cref="Id"/> is the bare screen id (the
 /// last segment of the resource name), <see cref="ResourceName"/> is the full
@@ -32,12 +42,26 @@ public sealed class StitchService
 {
     private readonly StitchClient _client;
     private readonly StitchSettings _settings;
+    private readonly string? _projectTitle;
 
-    public StitchService(StitchSettings settings)
+    /// <summary>The Stitch project this service works in; created on first use.</summary>
+    public string ProjectId { get; private set; } = "";
+
+    /// <summary>The last screen of the project, used by edits and variants.</summary>
+    public string ScreenId { get; private set; } = "";
+
+    public StitchService(
+        StitchSettings settings,
+        string? projectId = null,
+        string? projectTitle = null,
+        string? screenId = null)
     {
         _settings = settings;
         _settings.Normalize();
         _client = new StitchClient(_settings.ApiKey, _settings.EffectiveBaseUrl);
+        ProjectId = (projectId ?? "").Trim();
+        ScreenId = (screenId ?? "").Trim();
+        _projectTitle = string.IsNullOrWhiteSpace(projectTitle) ? "YorteImpact" : projectTitle.Trim();
     }
 
     public async Task<IReadOnlyList<string>> ListToolsAsync(CancellationToken ct) =>
@@ -84,7 +108,7 @@ public sealed class StitchService
     /// <summary>Create design variants of the last generated screen.</summary>
     public async Task<List<StitchScreen>> VariantsAsync(string prompt, int count, CancellationToken ct)
     {
-        if (_settings.ScreenId.Length == 0)
+        if (ScreenId.Length == 0)
             throw new StitchException("Generate a screen before asking for variants.");
 
         string projectId = await EnsureProjectAsync(ct);
@@ -92,7 +116,7 @@ public sealed class StitchService
         var args = new JsonObject
         {
             ["projectId"] = projectId,
-            ["selectedScreenIds"] = new JsonArray(_settings.ScreenId),
+            ["selectedScreenIds"] = new JsonArray(ScreenId),
             ["prompt"] = prompt,
             ["variantOptions"] = new JsonObject
             {
@@ -111,7 +135,7 @@ public sealed class StitchService
     /// <summary>Edit the last screen with a prompt.</summary>
     public async Task<List<StitchScreen>> EditAsync(string prompt, CancellationToken ct)
     {
-        if (_settings.ScreenId.Length == 0)
+        if (ScreenId.Length == 0)
             throw new StitchException("Generate a screen before sending a fix instruction.");
 
         string projectId = await EnsureProjectAsync(ct);
@@ -119,7 +143,7 @@ public sealed class StitchService
         var args = new JsonObject
         {
             ["projectId"] = projectId,
-            ["selectedScreenIds"] = new JsonArray(_settings.ScreenId),
+            ["selectedScreenIds"] = new JsonArray(ScreenId),
             ["prompt"] = prompt,
         };
 
@@ -133,30 +157,48 @@ public sealed class StitchService
     /// <summary>
     /// Upload the annotated canvas as a new screen. This is a REST call
     /// (screens:batchCreate) — the MCP server has no upload tool.
+    ///
+    /// The screen type decides what Stitch does with it:
+    /// - <see cref="StitchUploadMode.Image"/> — the canvas becomes a picture
+    ///   and the edit restyles the picture itself.
+    /// - <see cref="StitchUploadMode.Design"/> — the canvas is wrapped in a
+    ///   minimal HTML document, so the edit rebuilds it as a real design.
     /// </summary>
-    public async Task<List<StitchScreen>> UploadMockupAsync(byte[] png, string title, CancellationToken ct)
+    public async Task<List<StitchScreen>> UploadMockupAsync(
+        byte[] png, string title, StitchUploadMode mode, CancellationToken ct)
     {
         if (png.Length == 0) throw new StitchException("There is no image to upload.");
 
         string projectId = await EnsureProjectAsync(ct);
 
+        JsonObject screen = mode == StitchUploadMode.Design
+            ? new JsonObject
+            {
+                ["screenType"] = "DOCUMENT",
+                ["isCreatedByClient"] = true,
+                ["title"] = title,
+                ["htmlCode"] = new JsonObject
+                {
+                    ["fileContentBase64"] = Convert.ToBase64String(BuildHtmlShell(png)),
+                    ["mimeType"] = "text/html",
+                },
+            }
+            : new JsonObject
+            {
+                ["screenType"] = "IMAGE",
+                ["isCreatedByClient"] = true,
+                ["title"] = title,
+                ["screenshot"] = new JsonObject
+                {
+                    ["fileContentBase64"] = Convert.ToBase64String(png),
+                    ["mimeType"] = "image/png",
+                },
+            };
+
         var body = new JsonObject
         {
             ["parent"] = "projects/" + projectId,
-            ["requests"] = new JsonArray(new JsonObject
-            {
-                ["screen"] = new JsonObject
-                {
-                    ["screenType"] = "IMAGE",
-                    ["isCreatedByClient"] = true,
-                    ["title"] = title,
-                    ["screenshot"] = new JsonObject
-                    {
-                        ["fileContentBase64"] = Convert.ToBase64String(png),
-                        ["mimeType"] = "image/png",
-                    },
-                },
-            }),
+            ["requests"] = new JsonArray(new JsonObject { ["screen"] = screen }),
             ["createScreenInstances"] = true,
         };
 
@@ -171,6 +213,17 @@ public sealed class StitchService
         }
         Remember(screens, projectId);
         return screens;
+    }
+
+    /// <summary>Wraps the canvas picture in a tiny HTML page, so the screen is a design.</summary>
+    private static byte[] BuildHtmlShell(byte[] png)
+    {
+        string html = "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n"
+            + "<style>html,body{margin:0;padding:0;background:#fff}"
+            + "img{display:block;width:100%;height:auto}</style>\n</head>\n<body>\n"
+            + "<img src=\"data:image/png;base64," + Convert.ToBase64String(png) + "\" alt=\"\">\n"
+            + "</body>\n</html>\n";
+        return System.Text.Encoding.UTF8.GetBytes(html);
     }
 
     /// <summary>All screens of a project.</summary>
@@ -230,9 +283,9 @@ public sealed class StitchService
 
     private async Task<string> EnsureProjectAsync(CancellationToken ct)
     {
-        if (_settings.ProjectId.Length > 0) return _settings.ProjectId;
+        if (ProjectId.Length > 0) return ProjectId;
 
-        var args = new JsonObject { ["title"] = "YorteImpact" };
+        var args = new JsonObject { ["title"] = _projectTitle };
         JsonNode? payload = await CallAsync("project.create", args, ct);
 
         // The answer is { "name": "projects/123", "title": ... }.
@@ -241,7 +294,7 @@ public sealed class StitchService
         if (id.Length == 0)
             throw new StitchException("Stitch returned no project id.");
 
-        _settings.ProjectId = id;
+        ProjectId = id;
         return id;
     }
 
@@ -559,8 +612,8 @@ public sealed class StitchService
 
     private void Remember(List<StitchScreen> screens, string projectId)
     {
-        _settings.ProjectId = projectId;
+        ProjectId = projectId;
         StitchScreen? first = screens.FirstOrDefault(s => s.ImageUrl != null) ?? screens.FirstOrDefault();
-        if (first != null) _settings.ScreenId = first.Id;
+        if (first != null) ScreenId = first.Id;
     }
 }

@@ -14,6 +14,12 @@ public sealed class StitchDialogResult
 
     /// <summary>Keep the current canvas and place the new screen next to it.</summary>
     public bool KeepCanvas { get; init; }
+
+    /// <summary>The Stitch project the screens live in.</summary>
+    public string ProjectId { get; init; } = "";
+
+    /// <summary>The last screen of that project, used by edits and variants.</summary>
+    public string ScreenId { get; init; } = "";
 }
 
 /// <summary>
@@ -26,14 +32,23 @@ public partial class StitchDialog : Window
     private readonly StitchSettings _settings;
     private readonly Func<byte[]?> _captureCanvas;
     private readonly Func<bool> _hasCanvasContent;
-    private CancellationTokenSource? _cancellation;
+    private readonly string _projectTitle;
+    private string _projectId;
+    private string _screenId;
     private string? _lastHtmlUrl;
+    private CancellationTokenSource? _cancellation;
     private bool _busy;
 
     /// <summary>Raised when Stitch answered; the window places the screens on the canvas.</summary>
     public event Action<StitchDialogResult>? Completed;
 
-    public StitchDialog(StitchSettings settings, Func<byte[]?> captureCanvas, Func<bool> hasCanvasContent)
+    public StitchDialog(
+        StitchSettings settings,
+        Func<byte[]?> captureCanvas,
+        Func<bool> hasCanvasContent,
+        string projectId,
+        string projectTitle,
+        string screenId)
     {
         InitializeComponent();
         SourceInitialized += (_, _) => DarkTitleBar.Apply(this);
@@ -42,6 +57,9 @@ public partial class StitchDialog : Window
         _settings.Normalize();
         _captureCanvas = captureCanvas;
         _hasCanvasContent = hasCanvasContent;
+        _projectId = (projectId ?? "").Trim();
+        _screenId = (screenId ?? "").Trim();
+        _projectTitle = string.IsNullOrWhiteSpace(projectTitle) ? "YorteImpact" : projectTitle.Trim();
 
         DeviceDesktop.IsChecked = _settings.DeviceType == "DESKTOP";
         DeviceMobile.IsChecked = _settings.DeviceType == "MOBILE";
@@ -58,20 +76,43 @@ public partial class StitchDialog : Window
     /// <summary>True when the canvas is sent to Stitch together with the prompt.</summary>
     private bool UsesCanvas => !IgnoreCanvasCheck.IsChecked == true && _hasCanvasContent();
 
+    /// <summary>Design rebuilds the canvas as a screen; picture restyles the canvas image.</summary>
+    private StitchUploadMode UploadMode =>
+        ModeImage.IsChecked == true ? StitchUploadMode.Image : StitchUploadMode.Design;
+
     private void UpdateModeHint()
     {
-        if (IgnoreCanvasCheck.IsChecked == true)
-        {
-            ModeHintText.Text = "The canvas is ignored — Stitch creates the screen from the prompt only.";
-            return;
-        }
+        // The XAML raises these events while it is still loading, so the
+        // controls may not exist yet.
+        if (ModeHintText == null || ProjectText == null || IgnoreCanvasCheck == null) return;
 
-        ModeHintText.Text = _hasCanvasContent()
-            ? "Your canvas is sent as a mockup — Stitch redesigns it following the prompt."
-            : "The canvas is empty — Stitch creates the screen from the prompt only.";
+        string what = UploadMode == StitchUploadMode.Design
+            ? "Stitch rebuilds the canvas as a real design (HTML you can use)."
+            : "Stitch treats the canvas as a picture and restyles the picture.";
+
+        string where = IgnoreCanvasCheck.IsChecked == true
+            ? "The canvas is ignored — the screen comes from the prompt alone."
+            : _hasCanvasContent()
+                ? "Your canvas is sent as a mockup."
+                : "The canvas is empty — nothing is sent.";
+
+        ModeHintText.Text = what + " " + where;
+        ProjectText.Text = _projectId.Length > 0
+            ? $"Stitch project: {_projectTitle} (existing)"
+            : $"Stitch project: {_projectTitle} (created on first use)";
     }
 
-    private void IgnoreCanvasCheck_Changed(object sender, RoutedEventArgs e) => UpdateModeHint();
+    private void Mode_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!IsInitialized) return;
+        UpdateModeHint();
+    }
+
+    private void IgnoreCanvasCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!IsInitialized) return;
+        UpdateModeHint();
+    }
 
     private async void Send_Click(object sender, RoutedEventArgs e)
     {
@@ -99,14 +140,20 @@ public partial class StitchDialog : Window
                 List<StitchScreen> generated = await service.GenerateAsync(prompt, ct);
                 if (generated.Count == 0) throw new StitchException("Stitch did not return a screen.");
                 RememberHtml(generated);
-                Completed?.Invoke(new StitchDialogResult { Screens = generated });
+                Completed?.Invoke(new StitchDialogResult
+                {
+                    Screens = generated,
+                    ProjectId = service.ProjectId,
+                    ScreenId = service.ScreenId,
+                });
                 StatusText.Text = "The new screen is on the canvas.";
                 return;
             }
 
             // The sketch goes up as a mockup; editing it is what turns the
             // rough layout into a real design.
-            List<StitchScreen> uploaded = await service.UploadMockupAsync(png!, "YorteImpact mockup", ct);
+            List<StitchScreen> uploaded = await service.UploadMockupAsync(
+                png!, $"{_projectTitle} mockup", UploadMode, ct);
             if (uploaded.Count == 0) throw new StitchException("Stitch did not accept the canvas.");
 
             List<StitchScreen> edited = await service.EditAsync(prompt, ct);
@@ -118,8 +165,12 @@ public partial class StitchDialog : Window
                 Screens = uploaded,
                 IsRedesign = true,
                 KeepCanvas = KeepCanvasCheck.IsChecked == true,
+                ProjectId = service.ProjectId,
+                ScreenId = service.ScreenId,
             });
-            StatusText.Text = "Stitch redesigned the canvas.";
+            StatusText.Text = UploadMode == StitchUploadMode.Design
+                ? "Stitch rebuilt the canvas as a design."
+                : "Stitch restyled the picture.";
         });
     }
 
@@ -137,7 +188,12 @@ public partial class StitchDialog : Window
             List<StitchScreen> screens = await service.VariantsAsync(prompt, 3, ct);
             if (screens.Count == 0) throw new StitchException("Stitch did not return variants.");
             RememberHtml(screens);
-            Completed?.Invoke(new StitchDialogResult { Screens = screens });
+            Completed?.Invoke(new StitchDialogResult
+            {
+                Screens = screens,
+                ProjectId = service.ProjectId,
+                ScreenId = service.ScreenId,
+            });
             StatusText.Text = "The variants are on the canvas.";
         });
     }
@@ -149,6 +205,24 @@ public partial class StitchDialog : Window
         if (string.IsNullOrEmpty(url)) return;
         _lastHtmlUrl = url;
         OpenHtmlBtn.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>
+    /// The picture on the canvas is a preview; the real design is the HTML.
+    /// Opening it in a browser shows it crisp, at any size.
+    /// </summary>
+    private void OpenHtml_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(_lastHtmlUrl)) return;
+        try
+        {
+            System.Diagnostics.Process.Start(
+                new System.Diagnostics.ProcessStartInfo(_lastHtmlUrl) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = "Could not open the browser: " + ex.Message;
+        }
     }
 
     /// <summary>Runs one Stitch call with a busy state and a readable error.</summary>
@@ -169,8 +243,11 @@ public partial class StitchDialog : Window
 
         try
         {
-            var service = new StitchService(_settings);
+            var service = new StitchService(_settings, _projectId, _projectTitle, _screenId);
             await action(service, token);
+            _projectId = service.ProjectId;
+            _screenId = service.ScreenId;
+            UpdateModeHint();
         }
         catch (OperationCanceledException)
         {
@@ -199,24 +276,6 @@ public partial class StitchDialog : Window
         GenerateBtn.IsEnabled = !busy;
         VariantsBtn.IsEnabled = !busy;
         if (message != null) StatusText.Text = message;
-    }
-
-    /// <summary>
-    /// The picture on the canvas is a preview; the real design is the HTML.
-    /// Opening it in a browser shows it crisp, at any size.
-    /// </summary>
-    private void OpenHtml_Click(object sender, RoutedEventArgs e)
-    {
-        if (string.IsNullOrEmpty(_lastHtmlUrl)) return;
-        try
-        {
-            System.Diagnostics.Process.Start(
-                new System.Diagnostics.ProcessStartInfo(_lastHtmlUrl) { UseShellExecute = true });
-        }
-        catch (Exception ex)
-        {
-            StatusText.Text = "Could not open the browser: " + ex.Message;
-        }
     }
 
     private void Close_Click(object sender, RoutedEventArgs e) => Close();

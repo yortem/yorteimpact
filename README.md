@@ -282,10 +282,17 @@ switches to the prompt-only path.
   the canvas, one image at its original size. The canvas takes the size of the
   new screen, so the picture fills it; **Keep my canvas next to the new
   screen** leaves the old size and content alone.
+- **What should come back** — **Design** rebuilds the canvas as a real screen
+  (HTML you can use); **Picture** sends the canvas as an image and restyles the
+  picture itself.
 - **3 variants** — creates three alternative versions of the last screen and
   places them next to each other.
 - **Open in browser** — opens the real design. The picture on the canvas is a
   preview; the HTML behind it is the actual design, crisp at any size.
+
+Every YorteImpact project gets its own Stitch project, named after it, so
+designs never mix. The link is stored in the `.yimpact` file: reopening a
+project returns to the same Stitch project, and a new project starts a new one.
 
 The panel stays open, so the loop is: generate, mark the screenshot up on the
 canvas, send it back with a new prompt.
