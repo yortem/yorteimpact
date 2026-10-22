@@ -10530,6 +10530,9 @@ public partial class MainWindow : Window
 
         PushUndo();
 
+        double beforeWidth = _doc.ArtboardWidth;
+        double beforeHeight = _doc.ArtboardHeight;
+
         if (result.IsRedesign) ApplyRedesign(tab, bitmaps[0], result.KeepCanvas);
         else AddStitchImages(tab, bitmaps);
 
@@ -10538,6 +10541,14 @@ public partial class MainWindow : Window
         RefreshInspector();
         RefreshActiveTabMeta();
         _settings.Save();
+
+        bool resized = Math.Abs(beforeWidth - _doc.ArtboardWidth) > 0.01
+                       || Math.Abs(beforeHeight - _doc.ArtboardHeight) > 0.01;
+        if (resized)
+        {
+            UpdateArtboardFill();
+            ZoomToFit();
+        }
 
         StatusText.Text = result.IsRedesign
             ? "Stitch redesigned the canvas — your sketch was sent as the mockup."
@@ -10549,6 +10560,13 @@ public partial class MainWindow : Window
     /// <summary>Adds the returned screenshots next to the previous one.</summary>
     private void AddStitchImages(EditorTab tab, List<BitmapSource> bitmaps)
     {
+        // An empty canvas takes the size of the new screen, so it shows up
+        // full size instead of in a corner.
+        if (!_doc.Elements.Any(e => !e.IsBackgroundLayer))
+        {
+            _doc.ResizeCanvas(bitmaps[0].PixelWidth, bitmaps[0].PixelHeight);
+        }
+
         var art = _doc.ArtboardRect;
         double cursorX = art.Left;
         double cursorY = art.Top;
@@ -10584,22 +10602,26 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// Puts the redesigned screen on the canvas. The sketch that was uploaded
-    /// is replaced by the new screen unless the user asked to keep it.
+    /// is replaced by the new screen, and the canvas takes the size of that
+    /// screen so the image fills it completely.
     /// </summary>
     private void ApplyRedesign(EditorTab tab, BitmapSource bmp, bool keepCanvas)
     {
-        var art = _doc.ArtboardRect;
-
         if (!keepCanvas)
         {
             var old = _doc.Elements.Where(e => !e.IsBackgroundLayer).ToList();
             foreach (DesignElement element in old) _doc.RemoveElement(element);
+
+            // The new screen defines the canvas size, so it shows up full size.
+            _doc.ResizeCanvas(bmp.PixelWidth, bmp.PixelHeight);
         }
+
+        var art = _doc.ArtboardRect;
 
         var image = new ImageElement();
         image.SetBitmap(bmp);
 
-        // A screen that is bigger than the canvas is scaled down to fit.
+        // A screen bigger than the canvas is scaled down to fit.
         if (image.Width > art.Width || image.Height > art.Height)
         {
             double scale = Math.Min(art.Width / image.Width, art.Height / image.Height);

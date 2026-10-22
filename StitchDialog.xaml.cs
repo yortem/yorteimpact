@@ -27,6 +27,7 @@ public partial class StitchDialog : Window
     private readonly Func<byte[]?> _captureCanvas;
     private readonly Func<bool> _hasCanvasContent;
     private CancellationTokenSource? _cancellation;
+    private string? _lastHtmlUrl;
     private bool _busy;
 
     /// <summary>Raised when Stitch answered; the window places the screens on the canvas.</summary>
@@ -97,6 +98,7 @@ public partial class StitchDialog : Window
             {
                 List<StitchScreen> generated = await service.GenerateAsync(prompt, ct);
                 if (generated.Count == 0) throw new StitchException("Stitch did not return a screen.");
+                RememberHtml(generated);
                 Completed?.Invoke(new StitchDialogResult { Screens = generated });
                 StatusText.Text = "The new screen is on the canvas.";
                 return;
@@ -109,6 +111,7 @@ public partial class StitchDialog : Window
 
             List<StitchScreen> edited = await service.EditAsync(prompt, ct);
             if (edited.Count > 0) uploaded = edited;
+            RememberHtml(uploaded);
 
             Completed?.Invoke(new StitchDialogResult
             {
@@ -133,9 +136,19 @@ public partial class StitchDialog : Window
         {
             List<StitchScreen> screens = await service.VariantsAsync(prompt, 3, ct);
             if (screens.Count == 0) throw new StitchException("Stitch did not return variants.");
+            RememberHtml(screens);
             Completed?.Invoke(new StitchDialogResult { Screens = screens });
             StatusText.Text = "The variants are on the canvas.";
         });
+    }
+
+    /// <summary>Keeps the link to the real design so it can be opened in a browser.</summary>
+    private void RememberHtml(List<StitchScreen> screens)
+    {
+        string? url = screens.FirstOrDefault(s => s.HtmlUrl != null)?.HtmlUrl;
+        if (string.IsNullOrEmpty(url)) return;
+        _lastHtmlUrl = url;
+        OpenHtmlBtn.Visibility = Visibility.Visible;
     }
 
     /// <summary>Runs one Stitch call with a busy state and a readable error.</summary>
@@ -149,7 +162,7 @@ public partial class StitchDialog : Window
         }
 
         _busy = true;
-        SetBusy(true, "Stitch is working… this can take up to a minute.");
+        SetBusy(true, "Stitch is working… a redesign can take a few minutes.");
 
         _cancellation = new CancellationTokenSource();
         CancellationToken token = _cancellation.Token;
@@ -186,6 +199,24 @@ public partial class StitchDialog : Window
         GenerateBtn.IsEnabled = !busy;
         VariantsBtn.IsEnabled = !busy;
         if (message != null) StatusText.Text = message;
+    }
+
+    /// <summary>
+    /// The picture on the canvas is a preview; the real design is the HTML.
+    /// Opening it in a browser shows it crisp, at any size.
+    /// </summary>
+    private void OpenHtml_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(_lastHtmlUrl)) return;
+        try
+        {
+            System.Diagnostics.Process.Start(
+                new System.Diagnostics.ProcessStartInfo(_lastHtmlUrl) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = "Could not open the browser: " + ex.Message;
+        }
     }
 
     private void Close_Click(object sender, RoutedEventArgs e) => Close();

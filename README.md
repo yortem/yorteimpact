@@ -279,17 +279,20 @@ buttons always states which of the two will happen, and **Ignore my canvas**
 switches to the prompt-only path.
 
 - **Send to Stitch** — creates the screen and places the returned screenshot on
-  the canvas, one image at its original size. A redesign replaces the sketch
-  that was sent; **Keep my canvas next to the new screen** leaves it in place.
+  the canvas, one image at its original size. The canvas takes the size of the
+  new screen, so the picture fills it; **Keep my canvas next to the new
+  screen** leaves the old size and content alone.
 - **3 variants** — creates three alternative versions of the last screen and
   places them next to each other.
+- **Open in browser** — opens the real design. The picture on the canvas is a
+  preview; the HTML behind it is the actual design, crisp at any size.
 
 The panel stays open, so the loop is: generate, mark the screenshot up on the
 canvas, send it back with a new prompt.
 
 Add the Stitch API key in **Settings → Integrations**; it is encrypted with
 DPAPI like the other keys. An optional **Design system id** (`assets/…`) makes
-every screen follow one brand. Generation can take up to a minute, and one
+every screen follow one brand. A redesign takes a few minutes, and one
 request can return several screens — the first three are placed on the canvas.
 
 ## Canvas objects

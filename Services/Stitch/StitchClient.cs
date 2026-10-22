@@ -25,7 +25,10 @@ public sealed class StitchException : Exception
 public sealed class StitchClient
 {
     private const string ProtocolVersion = "2025-06-18";
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(300) };
+
+    // Stitch can take minutes per screen; the official client waits five
+    // minutes, and a redesign with an edit needs more.
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(600) };
 
     private readonly string _apiKey;
     private readonly string _endpoint;

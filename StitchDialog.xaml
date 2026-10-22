@@ -128,6 +128,9 @@
           <Button x:Name="VariantsBtn" Content="3 variants" Style="{StaticResource DialogButton}"
                   Margin="8,0,0,0" Click="Variants_Click"
                   ToolTip="Create three alternative versions of the last screen"/>
+          <Button x:Name="OpenHtmlBtn" Content="Open in browser" Style="{StaticResource DialogButton}"
+                  Margin="8,0,0,0" Click="OpenHtml_Click" Visibility="Collapsed"
+                  ToolTip="Opens the real design — the picture on the canvas is only a preview"/>
         </StackPanel>
       </StackPanel>
     </Border>

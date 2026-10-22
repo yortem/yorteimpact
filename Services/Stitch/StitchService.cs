@@ -76,6 +76,7 @@ public sealed class StitchService
         }
 
         List<StitchScreen> screens = ExtractScreens(payload, projectId);
+        await FillMissingImagesAsync(screens, projectId, ct);
         Remember(screens, projectId);
         return screens;
     }
@@ -102,6 +103,7 @@ public sealed class StitchService
 
         JsonNode? payload = await CallAsync("screen.variants", args, ct);
         List<StitchScreen> screens = ExtractScreens(payload, projectId);
+        await FillMissingImagesAsync(screens, projectId, ct);
         Remember(screens, projectId);
         return screens;
     }
@@ -123,6 +125,7 @@ public sealed class StitchService
 
         JsonNode? payload = await CallAsync("screen.edit", args, ct);
         List<StitchScreen> screens = ExtractScreens(payload, projectId);
+        await FillMissingImagesAsync(screens, projectId, ct);
         Remember(screens, projectId);
         return screens;
     }
@@ -176,6 +179,41 @@ public sealed class StitchService
         var args = new JsonObject { ["projectId"] = projectId };
         JsonNode? payload = await CallAsync("screen.list", args, ct);
         return ExtractScreens(payload, projectId);
+    }
+
+    /// <summary>
+    /// Some answers carry the screen without its screenshot. The screen is then
+    /// fetched on its own to get the download link.
+    /// </summary>
+    private async Task FillMissingImagesAsync(
+        List<StitchScreen> screens, string projectId, CancellationToken ct)
+    {
+        foreach (StitchScreen screen in screens)
+        {
+            if (screen.ImageUrl != null) continue;
+
+            try
+            {
+                var args = new JsonObject
+                {
+                    ["projectId"] = projectId,
+                    ["screenId"] = screen.Id,
+                    ["name"] = screen.ResourceName,
+                };
+                JsonNode? payload = await CallAsync("screen.get", args, ct);
+                List<StitchScreen> fetched = ExtractScreens(payload, projectId);
+                string? url = fetched.FirstOrDefault(s => s.ImageUrl != null)?.ImageUrl;
+                if (url != null)
+                {
+                    int index = screens.IndexOf(screen);
+                    screens[index] = screen with { ImageUrl = url };
+                }
+            }
+            catch (StitchException)
+            {
+                // Keep the screen without a picture; the caller skips it.
+            }
+        }
     }
 
     /// <summary>Download the screenshot of a screen.</summary>
