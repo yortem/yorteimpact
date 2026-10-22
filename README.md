@@ -285,6 +285,11 @@ switches to the prompt-only path.
 - **What should come back** — **Design** rebuilds the canvas as a real screen
   (HTML you can use); **Picture** sends the canvas as an image and restyles the
   picture itself.
+- **Language** — **English**, **עברית** or **No text**. The choice is added to
+  the prompt; Hebrew also asks for right-to-left text, a `dir="rtl"` document
+  and logical CSS properties, and **No text** asks for a layout without any
+  words at all. The last choice is remembered and can also be set as the
+  default in **Settings → Integrations**.
 - **3 variants** — creates three alternative versions of the last screen and
   places them next to each other.
 - **Open in browser** — opens the real design. The picture on the canvas is a

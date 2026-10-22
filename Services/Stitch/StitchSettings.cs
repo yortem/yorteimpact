@@ -21,6 +21,9 @@ public sealed class StitchSettings
     /// <summary>Optional design system asset id ("assets/123").</summary>
     public string DesignSystemId { get; set; } = "";
 
+    /// <summary>Language of the text in the design: English, Hebrew or None.</summary>
+    public string Language { get; set; } = "English";
+
     public string EffectiveBaseUrl
     {
         get
@@ -37,6 +40,8 @@ public sealed class StitchSettings
         DeviceType = device is "MOBILE" or "TABLET" or "DESKTOP" or "AGNOSTIC" ? device : "DESKTOP";
         ModelId = (ModelId ?? "").Trim().ToUpperInvariant();
         DesignSystemId = (DesignSystemId ?? "").Trim();
+        string language = (Language ?? "").Trim();
+        Language = language is "Hebrew" or "None" ? language : "English";
     }
 
     public StitchSettings Clone() => new()
@@ -46,5 +51,6 @@ public sealed class StitchSettings
         DeviceType = DeviceType,
         ModelId = ModelId,
         DesignSystemId = DesignSystemId,
+        Language = Language,
     };
 }

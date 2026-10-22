@@ -64,6 +64,9 @@ public partial class StitchDialog : Window
         DeviceDesktop.IsChecked = _settings.DeviceType == "DESKTOP";
         DeviceMobile.IsChecked = _settings.DeviceType == "MOBILE";
         DeviceTablet.IsChecked = _settings.DeviceType == "TABLET";
+        LangEnglish.IsChecked = _settings.Language != "Hebrew" && _settings.Language != "None";
+        LangHebrew.IsChecked = _settings.Language == "Hebrew";
+        LangNone.IsChecked = _settings.Language == "None";
 
         UpdateModeHint();
     }
@@ -79,6 +82,35 @@ public partial class StitchDialog : Window
     /// <summary>Design rebuilds the canvas as a screen; picture restyles the canvas image.</summary>
     private StitchUploadMode UploadMode =>
         ModeImage.IsChecked == true ? StitchUploadMode.Image : StitchUploadMode.Design;
+
+    /// <summary>The language the text in the design should be written in.</summary>
+    private string Language =>
+        LangHebrew.IsChecked == true ? "Hebrew"
+        : LangNone.IsChecked == true ? "None"
+        : "English";
+
+    /// <summary>
+    /// The language instruction that is added to the prompt. Hebrew also asks
+    /// for right-to-left, because the design is written as HTML.
+    /// </summary>
+    private static string LanguageInstruction(string language) => language switch
+    {
+        "Hebrew" =>
+            "Write every piece of visible text in Hebrew. Set dir=\"rtl\" on the html element, "
+            + "align the text to the right, keep the reading order right-to-left, and use logical "
+            + "CSS properties (margin-inline, padding-inline, text-align: start) instead of "
+            + "left and right. Make sure every Hebrew word is spelled correctly.",
+        "None" =>
+            "Do not include any text in the design at all — no headlines, no labels, no button "
+            + "captions, no placeholders. Only shapes, images and layout.",
+        _ => "Write every piece of visible text in English.",
+    };
+
+    private void Language_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!IsInitialized) return;
+        _settings.Language = Language;
+    }
 
     private void UpdateModeHint()
     {
@@ -131,13 +163,16 @@ public partial class StitchDialog : Window
             return;
         }
 
+        // The language choice is part of the request, not a separate step.
+        string request = prompt + "\n\n" + LanguageInstruction(Language);
+
         await RunAsync(async (service, ct) =>
         {
             _settings.DeviceType = DeviceType;
 
             if (!withCanvas)
             {
-                List<StitchScreen> generated = await service.GenerateAsync(prompt, ct);
+                List<StitchScreen> generated = await service.GenerateAsync(request, ct);
                 if (generated.Count == 0) throw new StitchException("Stitch did not return a screen.");
                 RememberHtml(generated);
                 Completed?.Invoke(new StitchDialogResult
@@ -156,7 +191,7 @@ public partial class StitchDialog : Window
                 png!, $"{_projectTitle} mockup", UploadMode, ct);
             if (uploaded.Count == 0) throw new StitchException("Stitch did not accept the canvas.");
 
-            List<StitchScreen> edited = await service.EditAsync(prompt, ct);
+            List<StitchScreen> edited = await service.EditAsync(request, ct);
             if (edited.Count > 0) uploaded = edited;
             RememberHtml(uploaded);
 
@@ -185,7 +220,8 @@ public partial class StitchDialog : Window
 
         await RunAsync(async (service, ct) =>
         {
-            List<StitchScreen> screens = await service.VariantsAsync(prompt, 3, ct);
+            List<StitchScreen> screens = await service.VariantsAsync(
+                prompt + "\n\n" + LanguageInstruction(Language), 3, ct);
             if (screens.Count == 0) throw new StitchException("Stitch did not return variants.");
             RememberHtml(screens);
             Completed?.Invoke(new StitchDialogResult

@@ -46,6 +46,9 @@ public partial class SettingsDialog : Window
         StitchBaseUrlBox.Text = stitch.BaseUrl;
         StitchKeyBox.Password = stitch.ApiKey;
         StitchDesignSystemBox.Text = stitch.DesignSystemId;
+        StitchLangEnglish.IsChecked = stitch.Language != "Hebrew" && stitch.Language != "None";
+        StitchLangHebrew.IsChecked = stitch.Language == "Hebrew";
+        StitchLangNone.IsChecked = stitch.Language == "None";
 
         if (showIntegrations) IntegrationsTab_Click(this, new RoutedEventArgs());
     }
@@ -185,6 +188,9 @@ public partial class SettingsDialog : Window
             DeviceType = current.DeviceType,
             ModelId = current.ModelId,
             DesignSystemId = StitchDesignSystemBox.Text.Trim(),
+            Language = StitchLangHebrew.IsChecked == true ? "Hebrew"
+                : StitchLangNone.IsChecked == true ? "None"
+                : "English",
         };
         stitch.Normalize();
         return stitch;

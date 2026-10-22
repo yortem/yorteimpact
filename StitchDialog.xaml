@@ -128,6 +128,19 @@
         </StackPanel>
         <TextBlock x:Name="ModeHintText" FontSize="11" Foreground="{StaticResource Muted}"
                    Margin="0,0,0,10" TextWrapping="Wrap"/>
+        <TextBlock Text="LANGUAGE" FontSize="10" FontWeight="Bold"
+                   Foreground="{StaticResource Muted}" Margin="0,0,0,6"/>
+        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+          <RadioButton x:Name="LangEnglish" GroupName="Lang" Content="English"
+                       Style="{StaticResource DeviceChip}"
+                       Checked="Language_Changed" Unchecked="Language_Changed"/>
+          <RadioButton x:Name="LangHebrew" GroupName="Lang" Content="עברית"
+                       Style="{StaticResource DeviceChip}"
+                       Checked="Language_Changed" Unchecked="Language_Changed"/>
+          <RadioButton x:Name="LangNone" GroupName="Lang" Content="No text"
+                       Style="{StaticResource DeviceChip}"
+                       Checked="Language_Changed" Unchecked="Language_Changed"/>
+        </StackPanel>
         <CheckBox x:Name="IgnoreCanvasCheck" Content="Ignore my canvas — start from the prompt only"
                   IsChecked="False" Foreground="#B9C8D8" FontSize="11.5" Margin="0,0,0,6"
                   Checked="IgnoreCanvasCheck_Changed" Unchecked="IgnoreCanvasCheck_Changed"/>

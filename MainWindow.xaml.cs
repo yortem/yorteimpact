@@ -10474,7 +10474,11 @@ public partial class MainWindow : Window
             Owner = this,
         };
         dlg.Completed += result => PlaceStitchScreens(result);
-        dlg.Closed += (_, _) => _stitchDialog = null;
+        dlg.Closed += (_, _) =>
+        {
+            _stitchDialog = null;
+            _settings.Save(); // keeps the language choice for next time
+        };
         _stitchDialog = dlg;
         dlg.Show();
     }
