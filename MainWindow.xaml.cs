@@ -1412,8 +1412,10 @@ public partial class MainWindow : Window
 
     private void Pasteboard_ContextMenuOpening(object sender, ContextMenuEventArgs e)
     {
-        var hit = PickTopmost(Mouse.GetPosition(Pasteboard));
+        var point = Mouse.GetPosition(Pasteboard);
+        var hit = PickTopmost(point);
         if (hit != null && !_doc.SelectedElements.Contains(hit)) _doc.Select(hit);
+        RebuildSelectBehindMenu(point);
 
         // Actions that do not apply right now are removed from the menu
         // instead of showing up as dead entries.
@@ -1442,6 +1444,105 @@ public partial class MainWindow : Window
             ? Visibility.Visible : Visibility.Collapsed;
 
         CanvasTransparentMenuItem.IsChecked = _doc.CanvasTransparent;
+    }
+
+    private void RebuildSelectBehindMenu(Point point)
+    {
+        SelectBehindMenuItem.Items.Clear();
+        var elements = PickAllAt(point);
+        if (elements.Count < 2)
+        {
+            SelectBehindMenuItem.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        SelectBehindMenuItem.Visibility = Visibility.Visible;
+        foreach (var el in elements)
+        {
+            var item = new MenuItem
+            {
+                Header = BuildSelectBehindHeader(el),
+                Tag = el,
+            };
+            item.Click += SelectBehindItem_Click;
+            SelectBehindMenuItem.Items.Add(item);
+        }
+    }
+
+    private FrameworkElement BuildSelectBehindHeader(DesignElement el)
+    {
+        var thumb = new Border
+        {
+            Width = 42,
+            Height = 42,
+            Background = new SolidColorBrush(Color.FromRgb(0x05, 0x08, 0x0E)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(0x1A, 0x26, 0x36)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(3),
+            Margin = new Thickness(0, 0, 8, 0),
+        };
+
+        var preview = RenderElementPreview(el);
+        if (preview != null)
+        {
+            var image = new Image
+            {
+                Source = preview,
+                Stretch = Stretch.Uniform,
+                Margin = new Thickness(2),
+            };
+            RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
+            thumb.Child = image;
+        }
+
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        row.Children.Add(thumb);
+        row.Children.Add(new TextBlock
+        {
+            Text = SelectBehindLabel(el),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        return row;
+    }
+
+    private static string SelectBehindLabel(DesignElement el)
+    {
+        string type = el switch
+        {
+            ImageElement => "Image",
+            ShapeElement => "Shape",
+            TextElement => "Text",
+            LineElement => "Line",
+            GroupElement group => group.Children.Count == 1
+                ? "Group · 1 object"
+                : $"Group · {group.Children.Count} objects",
+            _ => "Object",
+        };
+        return $"{type} · {el.Width:F0} × {el.Height:F0}";
+    }
+
+    private static BitmapSource? RenderElementPreview(DesignElement el)
+    {
+        try
+        {
+            double max = Math.Max(el.Width, el.Height);
+            double scale = max > 0 ? Math.Clamp(44.0 / max, 0.01, 2.0) : 1.0;
+            return SliceExportService.RenderElement(el, null, scale);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private void SelectBehindItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { Tag: DesignElement el })
+        {
+            _doc.Select(el);
+            StatusText.Text = $"Selected {SelectBehindLabel(el)}.";
+            Viewport.Focus();
+        }
     }
 
     private DesignElement? _styleClipboard;
@@ -3396,6 +3497,35 @@ public partial class MainWindow : Window
                 return HitTestResultBehavior.Continue;
             },
             new PointHitTestParameters(pasteboardPoint));
+        return found;
+    }
+
+    private List<DesignElement> PickAllAt(Point pasteboardPoint)
+    {
+        var found = new List<DesignElement>();
+        var seen = new HashSet<DesignElement>();
+        VisualTreeHelper.HitTest(
+            ElementHost, null,
+            result =>
+            {
+                if (result.VisualHit is DependencyObject d)
+                {
+                    var el = FindElementDataContext(d);
+                    if (el != null && !el.IsBackgroundLayer)
+                    {
+                        var selectable = _doc.GetSelectableElement(el);
+                        if (!selectable.IsBackgroundLayer
+                            && _doc.Elements.Contains(selectable)
+                            && seen.Add(selectable))
+                        {
+                            found.Add(selectable);
+                        }
+                    }
+                }
+                return HitTestResultBehavior.Continue;
+            },
+            new PointHitTestParameters(pasteboardPoint));
+        found.Sort((a, b) => b.ZIndex.CompareTo(a.ZIndex));
         return found;
     }
 

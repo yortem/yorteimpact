@@ -4081,6 +4081,15 @@
                       Fill="Transparent" Width="14" Height="14" Stretch="Uniform"/>
               </MenuItem.Icon>
             </MenuItem>
+            <MenuItem x:Name="SelectBehindMenuItem"
+                      Header="Select object behind"
+                      Visibility="Collapsed">
+              <MenuItem.Icon>
+                <Path Data="M12,3 L21,8 L12,13 L3,8 Z M3,12 L12,17 L21,12 M3,16 L12,21 L21,16"
+                      Stroke="{StaticResource IconBrush}" StrokeThickness="1.6"
+                      Fill="Transparent" Width="14" Height="14" Stretch="Uniform"/>
+              </MenuItem.Icon>
+            </MenuItem>
             <Separator x:Name="ElementMenuSeparator" Visibility="Collapsed"/>
             <MenuItem x:Name="MergeMenuItem" Header="Merge" Click="Merge_Click">
               <MenuItem.Icon>

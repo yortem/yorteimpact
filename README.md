@@ -525,6 +525,9 @@ staggered column layouts for 5 to 10 photos.
 ### Selection and transforms
 
 - Click to select; a 1px animated outline hugs the actual opaque pixels.
+- Right-click a spot where objects overlap and choose **Select object behind**
+  to pick any object under the cursor from a compact preview list. A normal
+  click still selects the topmost object.
 - Right-click opens the menu for the current context. Actions that do not apply
   are left out — merge without a multi-selection, copy/paste style without a
   target, replace background on anything but a shape.
