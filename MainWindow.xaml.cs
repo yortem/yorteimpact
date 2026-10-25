@@ -224,13 +224,10 @@ public partial class MainWindow : Window
     private readonly List<ShadowPresetItem> _shadowPresets = new()
     {
         ShadowPreset("None", ShadowStyle.None),
-        ShadowPreset("Around", ShadowStyle.Ambient),
-        ShadowPreset("Bottom soft", ShadowStyle.Soft),
-        ShadowPreset("Card", ShadowStyle.Card),
-        ShadowPreset("Raised", ShadowStyle.Raised),
+        ShadowPreset("Soft", ShadowStyle.Soft),
         ShadowPreset("Crisp", ShadowStyle.Crisp),
-        ShadowPreset("Float", ShadowStyle.Float),
         ShadowPreset("Hard", ShadowStyle.Hard),
+        ShadowPreset("Float", ShadowStyle.Float),
         ShadowPreset("Glow", ShadowStyle.Glow),
     };
     private readonly List<TransparencyPresetItem> _transparencyPresets = new()
@@ -783,21 +780,23 @@ public partial class MainWindow : Window
 
     private void NewTab_Click(object sender, RoutedEventArgs e) => AddBlankTab();
 
-    private void AddBlankTab()
+    private void AddBlankTab(double? width = null, double? height = null, bool? transparent = null)
     {
         CommitTextEdit();
         var s = AppSettings.Load();
+        double w = width ?? s.DefaultCanvasWidth;
+        double h = height ?? s.DefaultCanvasHeight;
+        bool clear = transparent ?? s.DefaultCanvasTransparent;
         var tab = new EditorTab { PrimaryColor = _primaryColor, Zoom = 0 };
         HookDocument(tab.Document);
-        var bg = s.DefaultCanvasTransparent ? Colors.Transparent : Colors.White;
-        tab.Document.NewCanvas($"Untitled-{++_untitledCounter}",
-            s.DefaultCanvasWidth, s.DefaultCanvasHeight, bg, s.DefaultCanvasTransparent);
+        var bg = clear ? Colors.Transparent : Colors.White;
+        tab.Document.NewCanvas($"Untitled-{++_untitledCounter}", w, h, bg, clear);
         _tabs.Add(tab);
         ActivateTab(_tabs.Count - 1);
         SetTool(ActiveTool.Pick);
-        StatusText.Text = s.DefaultCanvasTransparent
-            ? $"New transparent canvas tab {s.DefaultCanvasWidth}×{s.DefaultCanvasHeight}px."
-            : $"New canvas tab {s.DefaultCanvasWidth}×{s.DefaultCanvasHeight}px.";
+        StatusText.Text = clear
+            ? $"New transparent canvas tab {w:0}×{h:0}px."
+            : $"New canvas tab {w:0}×{h:0}px.";
     }
 
     private void DuplicateProjectTab()
@@ -1650,18 +1649,13 @@ public partial class MainWindow : Window
 
         var dlg = new OpenFileDialog
         {
-            Filter = "Images|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp;*.tif;*.tiff|All files|*.*",
+            Filter = "Images|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp;*.tif;*.tiff;*.psd|All files|*.*",
         };
         if (dlg.ShowDialog(this) != true) return;
 
         try
         {
-            var bmp = new BitmapImage();
-            bmp.BeginInit();
-            bmp.UriSource = new Uri(dlg.FileName, UriKind.Absolute);
-            bmp.CacheOption = BitmapCacheOption.OnLoad;
-            bmp.EndInit();
-            bmp.Freeze();
+            var bmp = ImageFileLoader.Load(dlg.FileName);
             SetShapeFillImage(shape, bmp);
         }
         catch (Exception ex)
@@ -4293,26 +4287,29 @@ public partial class MainWindow : Window
     private void PasteFromClipboardOrPrototype()
     {
         bool wasEmpty = _tabs.Count == 0;
-        if (wasEmpty)
-        {
-            if (!ClipboardHasImage() && _copiedPrototype == null)
-            {
-                StatusText.Text = "Clipboard has no image. Copy an image first.";
-                return;
-            }
-            AddBlankTab();
-        }
-
-        var at = wasEmpty
-            ? new Point(_doc.ArtboardX + _doc.ArtboardWidth / 2,
-                        _doc.ArtboardY + _doc.ArtboardHeight / 2)
-            : PasteTarget();
         bool hasImage = ClipboardHasImage();
         uint cur = SafeClipboardSeq();
 
         BitmapSource? sys = null;
         if (hasImage && (cur != _copyClipboardSeq || _copiedPrototype == null))
             sys = ClipboardHelper.TryGetImage();
+
+        if (wasEmpty)
+        {
+            if (sys == null && _copiedPrototype == null)
+            {
+                StatusText.Text = "Clipboard has no image. Copy an image first.";
+                return;
+            }
+            // A pasted image gets a canvas that fits it, like opening an image file.
+            if (sys != null) AddBlankTab(sys.PixelWidth, sys.PixelHeight, transparent: true);
+            else AddBlankTab();
+        }
+
+        var at = wasEmpty
+            ? new Point(_doc.ArtboardX + _doc.ArtboardWidth / 2,
+                        _doc.ArtboardY + _doc.ArtboardHeight / 2)
+            : PasteTarget();
 
         if (sys != null)
         {
@@ -4547,9 +4544,32 @@ public partial class MainWindow : Window
     private void OpenProject_Click(object sender, RoutedEventArgs e)
     {
         CommitTextEdit();
-        var dlg = new OpenFileDialog { Filter = YorteProjectService.Filter };
+        var dlg = new OpenFileDialog
+        {
+            Filter = "Projects and images|*.yimpact;*.psd;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp;*.tif;*.tiff|" +
+                     "YorteImpact project (*.yimpact)|*.yimpact|" +
+                     "Photoshop document (*.psd)|*.psd|" +
+                     "Images|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp;*.tif;*.tiff|" +
+                     "All files|*.*",
+        };
         if (dlg.ShowDialog(this) != true) return;
-        OpenProjectPath(dlg.FileName);
+
+        if (IsProjectFile(dlg.FileName))
+        {
+            OpenProjectPath(dlg.FileName);
+            return;
+        }
+
+        if (!OpenImageAsProject(dlg.FileName, out string status, out string? error))
+        {
+            MessageBox.Show(this,
+                "Could not open that file.\n\n" + (error ?? "The format is not supported.") +
+                "\n\nSupported formats: .yimpact, .psd, PNG, JPEG, BMP, GIF, WebP and TIFF.",
+                "YorteImpact", MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
+
+        StatusText.Text = status;
     }
 
     private static EditorTab LoadProjectTab(string path)
@@ -4883,12 +4903,7 @@ public partial class MainWindow : Window
         if (!IsSupportedImageFile(f)) return false;
         try
         {
-            var bmp = new BitmapImage();
-            bmp.BeginInit();
-            bmp.UriSource = new Uri(f, UriKind.Absolute);
-            bmp.CacheOption = BitmapCacheOption.OnLoad;
-            bmp.EndInit();
-            bmp.Freeze();
+            var bmp = ImageFileLoader.Load(f);
 
             var el = new ImageElement { SourcePath = f };
             el.SetBitmap(bmp);
@@ -4900,9 +4915,7 @@ public partial class MainWindow : Window
         catch { return false; }
     }
 
-    private static bool IsSupportedImageFile(string f) =>
-        System.IO.Path.GetExtension(f).ToLowerInvariant() is
-            ".png" or ".jpg" or ".jpeg" or ".bmp" or ".gif" or ".webp" or ".tif" or ".tiff";
+    private static bool IsSupportedImageFile(string f) => ImageFileLoader.IsSupported(f);
 
     private static bool IsProjectFile(string f) =>
         string.Equals(System.IO.Path.GetExtension(f), ".yimpact", StringComparison.OrdinalIgnoreCase);
@@ -4915,8 +4928,8 @@ public partial class MainWindow : Window
     private void OpenDroppedFiles(IEnumerable<string> files)
     {
         int images = 0, projects = 0;
-        string? lastName = null;
-        int lastW = 0, lastH = 0;
+        string? lastError = null;
+        string? lastStatus = null;
 
         foreach (var f in files)
         {
@@ -4926,24 +4939,28 @@ public partial class MainWindow : Window
             }
             else if (IsSupportedImageFile(f))
             {
-                if (!OpenImageAsProject(f, out int w, out int h)) continue;
+                if (!OpenImageAsProject(f, out string status, out string? error))
+                {
+                    lastError = error;
+                    continue;
+                }
                 images++;
-                lastName = System.IO.Path.GetFileNameWithoutExtension(f);
-                lastW = w;
-                lastH = h;
+                lastStatus = status;
             }
         }
 
         int count = images + projects;
         if (count == 0)
         {
-            StatusText.Text = "No supported file was opened. Drop images or .yimpact projects.";
+            StatusText.Text = lastError == null
+                ? "No supported file was opened. Drop images (including PSD) or .yimpact projects."
+                : "Could not open the image: " + lastError;
             return;
         }
 
         if (count == 1 && images == 1)
         {
-            StatusText.Text = $"Opened \"{lastName}\" in a new project exactly {lastW}×{lastH} px.";
+            StatusText.Text = lastStatus ?? "";
         }
         else if (count > 1)
         {
@@ -4951,22 +4968,22 @@ public partial class MainWindow : Window
         }
     }
 
-    private bool OpenImageAsProject(string f, out int width, out int height)
+    private bool OpenImageAsProject(string f, out string status, out string? error)
     {
-        width = 0;
-        height = 0;
+        status = "";
+        error = null;
         try
         {
-            var bmp = new BitmapImage();
-            bmp.BeginInit();
-            bmp.UriSource = new Uri(f, UriKind.Absolute);
-            bmp.CacheOption = BitmapCacheOption.OnLoad;
-            bmp.EndInit();
-            bmp.Freeze();
+            var psd = PsdReader.CanRead(f) ? PsdReader.Load(f, includeLayers: true) : null;
+            var bmp = psd?.Bitmap ?? ImageFileLoader.Load(f);
 
-            width = bmp.PixelWidth;
-            height = bmp.PixelHeight;
-            if (width <= 0 || height <= 0) return false;
+            int width = bmp.PixelWidth;
+            int height = bmp.PixelHeight;
+            if (width <= 0 || height <= 0)
+            {
+                error = "The image has no valid pixel size.";
+                return false;
+            }
 
             var name = System.IO.Path.GetFileNameWithoutExtension(f);
             if (string.IsNullOrWhiteSpace(name)) name = "Image";
@@ -4975,21 +4992,69 @@ public partial class MainWindow : Window
             HookDocument(tab.Document);
             tab.Document.NewCanvas(name, width, height, Colors.Transparent, true);
 
-            var el = new ImageElement { SourcePath = f };
-            el.SetBitmap(bmp, keepSize: true);
-            el.Width = width;
-            el.Height = height;
-            el.X = tab.Document.ArtboardX;
-            el.Y = tab.Document.ArtboardY;
-            tab.Document.Add(el);
+            var opened = $"Opened \"{name}\" in a new project";
+            var size = $"exactly {width}×{height} px.";
+
+            if (psd != null && psd.Layers.Count > 0)
+            {
+                int textLayers = 0;
+                foreach (var layer in psd.Layers)
+                {
+                    if (layer.Text is { HasLayout: true } text)
+                    {
+                        int rectX = layer.RectWidth > 0 ? layer.RectX : layer.X;
+                        int rectY = layer.RectHeight > 0 ? layer.RectY : layer.Y;
+                        int rectWidth = layer.RectWidth > 0 ? layer.RectWidth : layer.Bitmap.PixelWidth;
+                        int rectHeight = layer.RectHeight > 0 ? layer.RectHeight : layer.Bitmap.PixelHeight;
+
+                        tab.Document.Add(PsdTextImport.Create(text,
+                            tab.Document.ArtboardX + rectX,
+                            tab.Document.ArtboardY + rectY,
+                            rectWidth,
+                            rectHeight,
+                            layer.Opacity * 100));
+                        textLayers++;
+                        continue;
+                    }
+
+                    var layerEl = new ImageElement { Opacity = layer.Opacity * 100 };
+                    layerEl.SetBitmap(layer.Bitmap, keepSize: true);
+                    layerEl.Width = layer.Bitmap.PixelWidth;
+                    layerEl.Height = layer.Bitmap.PixelHeight;
+                    layerEl.X = tab.Document.ArtboardX + layer.X;
+                    layerEl.Y = tab.Document.ArtboardY + layer.Y;
+                    tab.Document.Add(layerEl);
+                }
+
+                status = $"{opened} with {psd.Layers.Count} separate layer" +
+                         $"{(psd.Layers.Count == 1 ? "" : "s")} ({width}×{height} px)" +
+                         (textLayers > 0
+                             ? $", {textLayers} of them editable text."
+                             : ".");
+            }
+            else
+            {
+                var el = new ImageElement { SourcePath = f };
+                el.SetBitmap(bmp, keepSize: true);
+                el.Width = width;
+                el.Height = height;
+                el.X = tab.Document.ArtboardX;
+                el.Y = tab.Document.ArtboardY;
+                tab.Document.Add(el);
+
+                status = psd?.LayerCount > 0
+                    ? $"{opened} flattened to one image ({size}) — its layers could not be imported separately."
+                    : $"{opened} {size}";
+            }
 
             _tabs.Add(tab);
             ActivateTab(_tabs.Count - 1);
             SetTool(ActiveTool.Pick);
             return true;
         }
-        catch
+        catch (Exception ex)
         {
+            error = ex.Message;
             return false;
         }
     }
@@ -8100,14 +8165,15 @@ public partial class MainWindow : Window
         DropShadowEffect? preview = null;
         if (effect != null)
         {
+            // Scaled for the 42x26 swatch card; the light stage keeps it readable.
             preview = new DropShadowEffect
             {
                 Direction = effect.Direction,
-                ShadowDepth = effect.ShadowDepth == 0 ? 0 : Math.Max(2, effect.ShadowDepth * 0.6),
-                BlurRadius = Math.Max(4, effect.BlurRadius * 0.6),
-                Opacity = Math.Min(0.95, effect.Opacity * 1.5 + 0.12),
+                ShadowDepth = Math.Min(effect.ShadowDepth * 0.55, 8),
+                BlurRadius = Math.Min(effect.BlurRadius * 0.55, 14),
+                Opacity = Math.Min(0.95, effect.Opacity * 1.25 + 0.06),
                 Color = effect.Color,
-                RenderingBias = RenderingBias.Performance,
+                RenderingBias = RenderingBias.Quality,
             };
             preview.Freeze();
         }
@@ -9879,12 +9945,7 @@ public partial class MainWindow : Window
         if (ImageDropTargetAt(position) is not { } target) return false;
         try
         {
-            var bitmap = new BitmapImage();
-            bitmap.BeginInit();
-            bitmap.UriSource = new Uri(file, UriKind.Absolute);
-            bitmap.CacheOption = BitmapCacheOption.OnLoad;
-            bitmap.EndInit();
-            bitmap.Freeze();
+            var bitmap = ImageFileLoader.Load(file);
             FillImageDropTarget(target, bitmap, System.IO.Path.GetFileName(file));
             return true;
         }

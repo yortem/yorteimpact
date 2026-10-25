@@ -369,9 +369,10 @@ public abstract class DesignElement : INotifyPropertyChanged
         {
             if (_shadowStyle == ShadowStyle.None) return null;
 
-            // WPF expresses the drop shadow as a distance along a direction.
+            // WPF expresses the drop shadow as a distance along a direction, measured
+            // counterclockwise from +X on screen. Screen Y grows downward, so negate it.
             double depth = Math.Sqrt(_shadowX * _shadowX + _shadowY * _shadowY);
-            double direction = Math.Atan2(_shadowY, _shadowX) * 180.0 / Math.PI;
+            double direction = Math.Atan2(-_shadowY, _shadowX) * 180.0 / Math.PI;
             if (direction < 0) direction += 360;
 
             var effect = new DropShadowEffect
@@ -394,7 +395,7 @@ public abstract class DesignElement : INotifyPropertyChanged
         switch (style)
         {
             case ShadowStyle.Soft:
-                ShadowX = 0; ShadowY = 6; ShadowBlur = 18; ShadowOpacity = 28; ShadowColor = Colors.Black;
+                ShadowX = 0; ShadowY = 10; ShadowBlur = 16; ShadowOpacity = 28; ShadowColor = Colors.Black;
                 break;
             case ShadowStyle.Medium:
                 ShadowX = 4; ShadowY = 8; ShadowBlur = 14; ShadowOpacity = 35; ShadowColor = Colors.Black;

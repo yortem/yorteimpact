@@ -18,7 +18,7 @@ WPF on .NET 8.
 - Raster paintbrush for freehand painting, photo retouching (smudge/blur),
   watercolor, erasing and blending an image into the background behind it.
 - Slice-based copy, cut and export; transparent PNG output.
-- Image import from the clipboard or by drag-and-drop.
+- Image import from the clipboard or by drag-and-drop, including flattened PSD files.
 - Non-destructive photo adjustments and preset thumbnails for images.
 - AI canvas assistant that applies validated JSON commands to the active tab.
 - Dark, compact interface with a resizable inspector.
@@ -71,9 +71,10 @@ project's initial. `Ctrl+D` duplicates the current project into a new tab.
 
 Closing the last tab leaves the editor open on an empty state with **New
 project** and **Open project** buttons. You can also paste an image (`Ctrl+V`)
-or drop image files there: each dropped image opens in its own new project,
-sized exactly to that image's pixel dimensions. Dropping images on the tab bar
-does the same; dropping them on the canvas adds them to the current project.
+or drop image files there: pasting an image or dropping image files there opens
+it in a new project whose canvas is exactly that image's pixel dimensions.
+Dropping images on the tab bar does the same; dropping them on the canvas adds
+them to the current project.
 Dropping a `.yimpact` project opens it in a new tab, and launching the app with
 a `.yimpact` file (for example via **Open with**) starts directly in that
 project.
@@ -91,6 +92,11 @@ canvas size, zoom controls and Settings.
 - `.webp` — quality 90.
 
 **Save As** (`Ctrl+Shift+S`) always opens the dialog.
+
+**Open** (`Ctrl+O`) opens `.yimpact` projects or an image file (PNG, JPEG,
+BMP, GIF, WebP, TIFF or PSD). An image opens in a new project whose canvas is
+exactly its pixel size; a PSD brings its visible layers in as separate elements
+and keeps text layers editable.
 
 ### Canvas
 
@@ -163,9 +169,10 @@ edge:
   inline sliders.
 - **Extra settings** (text) — letter spacing, line spacing, width limit and
   drop shadow.
-- **Shadow** (shapes and images, collapsible) — thumbnail presets (Around,
-  Bottom soft, Card, Raised, Crisp, Float, Hard, Glow, None) plus inline offset,
-  blur, opacity and color controls.
+- **Shadow** (shapes and images, collapsible) — six distinct presets (None,
+  Soft, Crisp, Hard, Float, Glow), each previewed on a light swatch so the
+  shadow stays visible, plus inline offset, blur, opacity and color controls.
+  Editing any value switches the look to Custom.
 - **Effects** (shapes and images) — a transparent glass overlay with
   **Frosted**, **Liquid** and **Glossy** looks, plus blur, refraction, rim,
   gloss and noise sliders. The glass samples the elements below the object; the
@@ -362,17 +369,38 @@ objects in saved projects and exports.
 ### Images
 
 Paste an image from the clipboard (`Ctrl+V`) into the current project, or drag
-image files onto the canvas to add them as objects. Pasted and dropped images
-keep their original pixel size and land inside the canvas (larger images are
-centered on it). Drop images on the tab bar (or the empty-state screen) to open
-each in a new project whose canvas is exactly the image's pixel size, with the
-image filling it. Images support rounded corners, rotation, shadows and the
+image files onto the canvas to add them as objects. If no project is open,
+pasting an image starts a new project whose canvas is exactly the image's pixel
+size. Pasted and dropped images keep their original pixel size and land inside
+the canvas (larger images are centered on it). Drop images on the tab bar (or
+the empty-state screen) to open each in a new project whose canvas is exactly
+the image's pixel size, with the image filling it. Images support rounded corners, rotation, shadows and the
 same transparency/soft-edge controls as shapes.
 
 The **Image** card sets how resizing affects the raster: **Crop** fills the box
 and hides the overflow, **Fit** shows the whole image with empty space around
 it, and **Stretch** distorts the image to the box. The setting is saved in the
 project.
+
+Photoshop documents (`.psd`) open in a new project with every visible pixel
+layer as its own image element, positioned where it sits in the document and
+keeping its opacity. The layers are plain rasters, not editable Photoshop
+layers: blend modes, clipping, layer styles, adjustment/fill layers and smart
+objects are not reproduced. Masks are baked into the layer's transparency.
+
+Text layers open as editable text instead of images, keeping the string, font
+size, color, alignment, writing direction, tracking, leading, underline,
+strikethrough, rotation and layer opacity. The font from the PSD is matched to
+an installed one by name; when it is missing the text falls back to Arial, so
+metrics and line wrapping can differ. Per-character styling, paragraph
+justification, warp and text effects are not reproduced.
+
+When a PSD has no importable pixel layers, the file's merged preview is used
+instead, so text, effects and smart objects still look the way they do in
+Photoshop's flattened view. If there is no merged preview either, the visible
+layers are composited with their opacity, blend modes and masks; group opacity,
+clipping and layer effects are approximated. Large documents (`.psb`) are not
+supported.
 
 ### Paintbrush
 
@@ -603,9 +631,11 @@ used it.
 
 ### Shadows
 
-- Shapes/images: preview tiles for site-friendly looks (Around, Bottom soft,
-  Card, Raised, Crisp, Float, Hard, Glow, None) plus inline offset, blur,
-  opacity and color sliders.
+- Shapes/images: six distinct presets (None, Soft, Crisp, Hard, Float, Glow)
+  are shown together as preview swatches on a light stage, so soft looks stay
+  readable against the dark inspector and can be compared without clicking.
+  Inline offset, blur, opacity and color controls follow; editing any value
+  switches the look to Custom.
 - Text: a simple shadow with offset, blur, opacity and color under Extra
   settings.
 

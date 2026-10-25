@@ -92,20 +92,11 @@ public static class ClipboardHelper
 
         foreach (string? f in files)
         {
-            if (f == null) continue;
-            var ext = Path.GetExtension(f).ToLowerInvariant();
-            if (ext is not (".png" or ".jpg" or ".jpeg" or ".bmp" or ".gif" or ".webp" or ".tif" or ".tiff"))
-                continue;
+            if (f == null || !ImageFileLoader.IsSupported(f)) continue;
 
             try
             {
-                var bmp = new BitmapImage();
-                bmp.BeginInit();
-                bmp.UriSource = new Uri(f, UriKind.Absolute);
-                bmp.CacheOption = BitmapCacheOption.OnLoad;
-                bmp.EndInit();
-                if (bmp.CanFreeze) bmp.Freeze();
-                return bmp;
+                return ImageFileLoader.Load(f);
             }
             catch { /* try next file */ }
         }
