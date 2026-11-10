@@ -846,7 +846,7 @@ also shows a compact preview of the copied render in that confirmation.
 | `Ctrl+Shift+drag` | Duplicate and snap the copy to the visible grid |
 | `Shift+drag` | Snap while moving |
 | `Ctrl+F` | Change the selected object's color or the active tool's primary color; otherwise change the canvas color |
-| `Ctrl+R` | Fit canvas to selection or combined slice |
+| `Ctrl+R` | Fit canvas to the selection (all selected objects share the new canvas) or to a combined slice |
 | `Ctrl+0` | Zoom to 100% |
 | `+` / `-` | Zoom step |
 | `Ctrl+wheel` | Center the cursor point while zooming |

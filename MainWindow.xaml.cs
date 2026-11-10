@@ -6291,7 +6291,7 @@ public partial class MainWindow : Window
         StatusText.Text = "Auto background removal done. Ctrl+Z to undo.";
     }
 
-    /// <summary>Ctrl+R: shrink the canvas to the selected object's bounds (its position is untouched).</summary>
+    /// <summary>Ctrl+R: shrink the canvas to the selected objects' combined bounds (their position is untouched).</summary>
     private void FitCanvasToSelection()
     {
         var slice = _tool == ActiveTool.Slice && _sliceVisible && _activeSlice != null
@@ -6319,10 +6319,19 @@ public partial class MainWindow : Window
             StatusText.Text = "Select an object or draw a slice first — Ctrl+R fits the canvas to it.";
             return;
         }
+        int count = _doc.SelectionCount;
+        Rect bounds = count > 1 ? _doc.SelectionBounds : new Rect(el.X, el.Y, el.Width, el.Height);
+        if (bounds.IsEmpty || bounds.Width < 1 || bounds.Height < 1)
+        {
+            StatusText.Text = "The selection is empty — nothing to fit.";
+            return;
+        }
         PushUndo();
-        _doc.SetArtboardRect(new Rect(el.X, el.Y, el.Width, el.Height));
+        _doc.SetArtboardRect(bounds);
         ZoomToFit();
-        StatusText.Text = $"Canvas fitted to the selection ({el.Width:F0}×{el.Height:F0} px). Other objects kept their positions.";
+        StatusText.Text = count > 1
+            ? $"Canvas fitted to {count} objects ({bounds.Width:F0}×{bounds.Height:F0} px). Other objects kept their positions."
+            : $"Canvas fitted to the selection ({bounds.Width:F0}×{bounds.Height:F0} px). Other objects kept their positions.";
     }
 
     /// <summary>Align the selected object to the canvas edges / center (snap to edges).</summary>
