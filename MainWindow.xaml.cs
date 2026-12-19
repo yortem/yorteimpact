@@ -3582,22 +3582,25 @@ public partial class MainWindow : Window
             FontSize = te.FontSize,
             FontWeight = te.FontWeight,
             FontStyle = te.FontStyle,
-            Foreground = new SolidColorBrush(te.TextColor1),
+            Foreground = Brushes.Transparent,
             CaretBrush = new SolidColorBrush(te.TextColor1),
             SelectionBrush = new SolidColorBrush(Color.FromArgb(0x55, 0x2E, 0x9B, 0xFF)),
             Background = Brushes.Transparent,
             BorderBrush = new SolidColorBrush(Color.FromRgb(0x2E, 0x9B, 0xFF)),
             BorderThickness = new Thickness(1),
-            Padding = new Thickness(2),
+            Padding = new Thickness(0, 2, 0, 2),
             AcceptsReturn = true,
             TextWrapping = TextWrapping.NoWrap,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalContentAlignment = VerticalAlignment.Top,
             MinWidth = 24,
             MinHeight = Math.Max(20, te.FontSize * 1.3),
             FlowDirection = te.FlowDirectionValue,
             TextAlignment = te.LogicalAlignment,
         };
+        box.SetValue(TextBlock.LineHeightProperty, te.LineHeight);
+        box.SetValue(TextBlock.LineStackingStrategyProperty, LineStackingStrategy.MaxHeight);
         Panel.SetZIndex(box, 10000);
         box.RequestBringIntoView += (_, e) => e.Handled = true; // no ScrollViewer jump on focus
         // Bind position/size to the model so side-anchored growth moves the editor
@@ -3613,6 +3616,11 @@ public partial class MainWindow : Window
             Converter = new AddConverter(-3),
         });
         box.SetBinding(FrameworkElement.WidthProperty, new Binding(nameof(DesignElement.Width))
+        {
+            Source = te,
+            Converter = new AddConverter(6),
+        });
+        box.SetBinding(FrameworkElement.HeightProperty, new Binding(nameof(DesignElement.Height))
         {
             Source = te,
             Converter = new AddConverter(6),
@@ -3690,8 +3698,12 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Keep the in-place editor's wrapping in sync (position/size are bound).</summary>
-    private static void SyncEditorBox(TextBox box, TextElement te) =>
+    private static void SyncEditorBox(TextBox box, TextElement te)
+    {
         box.TextWrapping = te.WrapWidth > 0 ? TextWrapping.Wrap : TextWrapping.NoWrap;
+        box.SetValue(TextBlock.LineHeightProperty, te.LineHeight);
+        box.SetValue(TextBlock.LineStackingStrategyProperty, LineStackingStrategy.MaxHeight);
+    }
 
     /// <summary>Mirror the model's typography into the live editor (font previews, size, style).</summary>
     private void UpdateTextEditorStyle()
@@ -3701,7 +3713,7 @@ public partial class MainWindow : Window
         _textEditor.FontSize = te.FontSize;
         _textEditor.FontWeight = te.FontWeight;
         _textEditor.FontStyle = te.FontStyle;
-        _textEditor.Foreground = new SolidColorBrush(te.TextColor1);
+        _textEditor.Foreground = Brushes.Transparent;
         _textEditor.CaretBrush = new SolidColorBrush(te.TextColor1);
         _textEditor.FlowDirection = te.FlowDirectionValue;
         _textEditor.TextAlignment = te.LogicalAlignment;

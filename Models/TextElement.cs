@@ -380,7 +380,8 @@ public class TextElement : DesignElement
         }
 
         Width = newWidth;
-        Height = Math.Max(1, Math.Ceiling((_layoutLines.Count - 1) * lineH + layout.MaxH));
+        double pitch = Math.Max(lineH, layout.MaxH);
+        Height = Math.Max(1, Math.Ceiling(_layoutLines.Count * pitch));
     }
 
     /// <summary>Turn on side-anchored growth once X/Y are final (create / load / clone).</summary>
@@ -394,7 +395,7 @@ public class TextElement : DesignElement
     }
 
     /// <summary>Fresh lines for the renderer (never stale even mid-edit).</summary>
-    public IReadOnlyList<string> ComputeLayoutLines() => BuildLayout().Lines;
+    public IReadOnlyList<string> ComputeLayoutLines() => BuildVisualLines();
 
     private (List<string> Lines, double MaxW, double MaxH) BuildLayout()
     {
@@ -424,45 +425,55 @@ public class TextElement : DesignElement
             return (new List<string> { _text ?? "" }, Math.Max(0, d.Width), Math.Max(0, d.Height));
         }
 
-        string[] paragraphs = (_text ?? "").Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
-        if (paragraphs.Length == 0) paragraphs = new[] { "" };
-
-        var typeface = new Typeface(
-            new FontFamily(string.IsNullOrWhiteSpace(_fontFamilyName) ? "Segoe UI" : _fontFamilyName),
-            FontStyle, FontWeight, FontStretches.Normal);
-        var flow = IsRtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
-        double size = Math.Max(1, _fontSize);
-
-        double Measure(string line, out double height)
-        {
-            var ft = new FormattedText(line, CultureInfo.CurrentUICulture, flow,
-                typeface, size, Brushes.Black, 1.0);
-            height = ft.Height;
-            double w = ft.WidthIncludingTrailingWhitespace;
-            if (_letterSpacing > 0 && line.Length > 1)
-                w += _letterSpacing * (line.Length - 1);
-            return w;
-        }
-
-        var lines = new List<string>();
-        foreach (string paragraph in paragraphs)
-        {
-            if (_wrapWidth > 0)
-                lines.AddRange(WrapParagraph(paragraph, _wrapWidth, l => Measure(l, out _)));
-            else
-                lines.Add(paragraph);
-        }
-        if (lines.Count == 0) lines.Add("");
-
+        var lines = BuildVisualLines();
         double maxW = 0, maxH = 0;
         foreach (string line in lines)
         {
-            double w = Measure(line, out double h);
+            double w = MeasureLine(line, out double h);
             if (w > maxW) maxW = w;
             if (h > maxH) maxH = h;
         }
 
         return (lines, maxW, maxH);
+    }
+
+    /// <summary>Physical lines after hard breaks and optional word wrap.</summary>
+    private List<string> BuildVisualLines()
+    {
+        string normalized = (_text ?? "").Replace("\r\n", "\n").Replace('\r', '\n');
+        string[] paragraphs = normalized.Split('\n');
+        if (paragraphs.Length == 0) paragraphs = new[] { "" };
+
+        if (_wrapWidth <= 0)
+            return new List<string>(paragraphs);
+
+        var lines = new List<string>();
+        foreach (string paragraph in paragraphs)
+            lines.AddRange(WrapParagraph(paragraph, _wrapWidth, line => MeasureLine(line, out _)));
+        if (lines.Count == 0) lines.Add("");
+        return lines;
+    }
+
+    private double MeasureLine(string line, out double height)
+    {
+        var typeface = new Typeface(FontFamilyValue, FontStyle, FontWeight, FontStretches.Normal);
+        var flow = IsRtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
+        double size = Math.Max(1, _fontSize);
+        if (line.Length == 0)
+        {
+            var probe = new FormattedText(" ", CultureInfo.CurrentUICulture, flow,
+                typeface, size, Brushes.Black, 1.0);
+            height = probe.Height;
+            return 0;
+        }
+
+        var ft = new FormattedText(line, CultureInfo.CurrentUICulture, flow,
+            typeface, size, Brushes.Black, 1.0);
+        height = ft.Height;
+        double w = ft.WidthIncludingTrailingWhitespace;
+        if (_letterSpacing > 0 && line.Length > 1)
+            w += _letterSpacing * (line.Length - 1);
+        return w;
     }
 
     /// <summary>Greedy word wrap; a single word wider than the limit is broken by characters.</summary>

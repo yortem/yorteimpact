@@ -464,7 +464,9 @@ When the **Text** tool is active, the top attribute bar shows a compact copy of
 these controls: text color, font, size, B/I/U/S, letter spacing, alignment,
 text border (outline color and thickness) and drop shadow. With no text
 selected, they set the style used for the next text. That style is remembered
-between sessions, so new text keeps the last look you used.
+between sessions, so new text keeps the last look you used. While you type, the
+canvas already shows the text with its real fill, outline, spacing, wrapping
+and alignment, so the committed result matches the live edit.
 
 Resizing a text object with the Pick handles scales its font. Text objects are
 saved as editable elements in `.yimpact`.
@@ -868,5 +870,6 @@ also shows a compact preview of the copied render in that confirmation.
 - Image retouching changes the embedded raster copy (the original file is not
   touched); undo stores a snapshot per stroke.
 - Paintbrush presets are saved in `%AppData%\YorteImpact\settings.json`.
-- Letter spacing uses a dedicated text renderer; zero spacing uses the native
-  text engine.
+- Letter spacing and outlined text use the dedicated text renderer (RTL and
+  multi-line included); other text uses the native text engine. Both paths
+  share the same line breaks, spacing and alignment.

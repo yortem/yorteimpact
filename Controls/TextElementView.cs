@@ -68,15 +68,26 @@ public class TextElementView : FrameworkElement
         var culture = CultureInfo.CurrentUICulture;
 
         var lines = te.ComputeLayoutLines();
-        double lineH = te.LineHeight;
+        var formatted = new FormattedText[lines.Count];
+        double naturalH = 0;
+        var probe = new FormattedText(" ", culture, flow, typeface, te.FontSize, Brushes.Black, dpi);
+        double emptyLineH = probe.Height;
+        for (int i = 0; i < lines.Count; i++)
+        {
+            var lineFt = new FormattedText(lines[i], culture, flow, typeface,
+                te.FontSize, brush, dpi);
+            formatted[i] = lineFt;
+            naturalH = Math.Max(naturalH, lines[i].Length == 0 ? emptyLineH : lineFt.Height);
+        }
+        double lineH = Math.Max(te.LineHeight, naturalH);
         double y = 0;
 
-        foreach (string line in lines)
+        for (int i = 0; i < lines.Count; i++)
         {
+            string line = lines[i];
             if (line.Length > 0)
             {
-                var ft = new FormattedText(line, culture, flow, typeface,
-                    te.FontSize, brush, dpi);
+                var ft = formatted[i];
                 double spacing = te.LetterSpacing;
                 double runW = ft.WidthIncludingTrailingWhitespace;
                 if (spacing > 0.01 && line.Length > 1)
@@ -87,10 +98,11 @@ public class TextElementView : FrameworkElement
                 else
                 {
                     double x = LineX(te, runW);
+                    var origin = new Point(x + (te.IsRtl ? runW : 0), y);
                     if (borderPen != null)
-                        dc.DrawGeometry(brush, borderPen, ft.BuildGeometry(new Point(x, y)));
+                        dc.DrawGeometry(brush, borderPen, ft.BuildGeometry(origin));
                     else
-                        dc.DrawText(ft, new Point(x, y));
+                        dc.DrawText(ft, origin);
                 }
 
                 if (te.IsUnderline || te.IsStrikethrough)
@@ -136,7 +148,8 @@ public class TextElementView : FrameworkElement
         {
             double w = glyphs[i].WidthIncludingTrailingWhitespace;
             double offset = te.IsRtl ? total - cum - w : cum;
-            var pt = new Point(x + offset, y);
+            double cellLeft = x + offset;
+            var pt = new Point(cellLeft + (te.IsRtl ? w : 0), y);
             if (borderPen != null)
                 dc.DrawGeometry(brush, borderPen, glyphs[i].BuildGeometry(pt));
             else
